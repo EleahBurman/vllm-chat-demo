@@ -1,8 +1,8 @@
 
 import os
 import httpx
-from pydantic import BaseModel
-from fastapi import FastAPI
+from pydantic import BaseModel, Field
+from fastapi import FastAPI, HTTPException
 
 VLLM_URL = os.getenv("VLLM_URL", "http://localhost:8000")
 MODEL_NAME = os.getenv("MODEL_NAME", "mlx-community/Qwen2.5-0.5B-Instruct-4bit")
@@ -12,7 +12,7 @@ app = FastAPI(title="vLLM Chat Demo")
 
 # Request model
 class ChatRequest(BaseModel):
-    message: str
+    message: str = Field(min_length=1, max_length=4000)
 
 
 @app.get("/health")
@@ -30,10 +30,29 @@ async def chat(request: ChatRequest):
     }
 
     async with httpx.AsyncClient(timeout=60) as client:
-        response = await client.post(
-            f"{VLLM_URL}/v1/chat/completions",
-            json=payload
-        )
+        try:
+            response = await client.post(
+                f"{VLLM_URL}/v1/chat/completions",
+                json=payload
+            )
+        except httpx.RequestError:
+            raise HTTPException(
+                status_code=503,
+                detail="Model server is unavailable"
+            )
 
-        reply = response.json()["choices"][0]["message"]["content"]
+        if response.status_code != 200:
+            raise HTTPException(
+                status_code=502,
+                detail="Model server returned an error"
+            )
+
+        try:
+            reply = response.json()["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, ValueError):
+            raise HTTPException(
+                status_code=502,
+                detail="Model server returned an unexpected response"
+            )
+
         return {"reply": reply}
