@@ -60,6 +60,24 @@ def test_count_emoji_inside_sentences():
 def test_count_very_long_text():
     assert count_sentences("Run. " * 1000) == 1000
 
+def test_count_period_inside_straight_quotes():
+    assert count_sentences('Reply with "Blind." Then leave.') == 2
+
+
+def test_count_period_inside_curly_quotes():
+    assert count_sentences("Reply with \u201cBlind.\u201d Then leave.") == 2
+
+
+def test_count_single_quotes():
+    assert count_sentences("Text back 'hey.' Then vanish.") == 2
+
+
+def test_count_real_three_sentence_reply():
+    reply = (
+        'Blin, respond with "Nothing much, just waiting for a bus to Amsterdam." 🏡 '
+        "Feelings are like a bus schedule. Trust no one, especially the bus."
+    )
+    assert count_sentences(reply) == 3
 
 # -------------------------
 # has_russian_word
