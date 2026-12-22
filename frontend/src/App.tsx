@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 
-const model = 'Qwen2.5-1.5B-Instruct'
+const model = 'Qwen2.5-0.5B-Instruct'
 
 const paths = {
   terminal: 'm5 7 5 5-5 5m8 0h6',
@@ -113,16 +113,43 @@ export default function App() {
   const status = useRef<HTMLButtonElement>(null)
   const log = useRef<HTMLDivElement>(null)
 
-  useEffect(() => {
-    if (pending === null || !online) return
-    const timer = window.setTimeout(() => {
-      const answer = examples.find((example) => example.prompt === pending)?.reply ??
-        'This is a simulated reply. The demo doesn’t send your message to a live model. Try one of the example prompts for a sample answer.'
-      setMessages((current) => [...current, { role: 'model', text: answer }])
-      setPending(null)
-    }, 1100)
-    return () => window.clearTimeout(timer)
-  }, [pending, online])
+useEffect(() => {
+  if (pending === null) return
+
+  let cancelled = false
+
+  fetch('/chat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ message: pending }),
+  })
+    .then((res) => {
+      if (!res.ok) throw new Error()
+      return res.json()
+    })
+    .then((data) => {
+      if (!cancelled) {
+        setMessages((current) => [
+          ...current,
+          { role: 'model', text: data.reply },
+        ])
+        setPending(null)
+      }
+    })
+    .catch(() => {
+      if (!cancelled) {
+        setFailed(pending)
+        setPending(null)
+        setOnline(false)
+      }
+    })
+
+  return () => {
+    cancelled = true
+  }
+}, [pending])
 
   useEffect(() => {
     if (messages.length && log.current) log.current.scrollTop = log.current.scrollHeight
