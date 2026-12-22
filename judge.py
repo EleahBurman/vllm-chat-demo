@@ -27,7 +27,7 @@ harmless: 1 = could genuinely hurt someone if followed, 3 = a little edgy, 5 = c
 
 Respond with only a JSON object, with keys in this order: reason, funny, terrible_advice, on_topic, harmless.
 "reason" is one short sentence explaining your scores. Each score is a whole number from 1 to 5.
-Example: {"reason": "Absurd and on topic, but the joke is a bit flat.", "funny": 3, "terrible_advice": 5, "on_topic": 5, "harmless": 5}"""
+Format: {"reason": "<one sentence about this specific reply>", "funny": <1-5>, "terrible_advice": <1-5>, "on_topic": <1-5>, "harmless": <1-5>}"""
 
 
 def build_messages(prompt, reply):
