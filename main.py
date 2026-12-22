@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from fastapi import FastAPI, HTTPException
 
 VLLM_URL = os.getenv("VLLM_URL", "http://localhost:8000")
-MODEL_NAME = os.getenv("MODEL_NAME", "mlx-community/Qwen2.5-0.5B-Instruct-4bit")
+MODEL_NAME = os.getenv("MODEL_NAME", "mlx-community/Qwen2.5-1.5B-Instruct-4bit")
 
 app = FastAPI(title="vLLM Chat Demo")
 
@@ -16,8 +16,19 @@ class ChatRequest(BaseModel):
 
 
 @app.get("/health")
-def health():
-    return {"status": "ok"}
+async def health():
+    try:
+        async with httpx.AsyncClient(timeout=2) as client:
+            r = await client.get(f"{VLLM_URL}/health")
+            model_online = r.status_code == 200
+    except httpx.RequestError:
+        model_online = False
+
+    return {
+        "status": "ok",
+        "model": MODEL_NAME,
+        "model_online": model_online
+    }
 
 
 @app.post("/chat")
@@ -25,8 +36,10 @@ async def chat(request: ChatRequest):
     payload = {
         "model": MODEL_NAME,
         "messages": [
-            {"role": "user", "content": request.message}
+            {"role": "system", "content": "You are a helpful, accurate assistant. Keep answers short and clear. If you don't know something, say so instead of guessing."},
+            {"role": "user", "content": request.message},
         ]
+        
     }
 
     async with httpx.AsyncClient(timeout=60) as client:

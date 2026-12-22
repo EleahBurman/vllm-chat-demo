@@ -7,21 +7,46 @@ from main import app, MODEL_NAME
 client = TestClient(app)
 
 
+
 # -------------------------
 # Health tests
 # -------------------------
 
-def test_health_returns_200():
+def test_health_returns_200(monkeypatch):
+    async def fake_get(self, url):
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
     response = client.get("/health")
     assert response.status_code == 200
 
 
-def test_health_returns_ok_body():
+def test_health_returns_ok_body(monkeypatch):
+    async def fake_get(self, url):
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
     response = client.get("/health")
-    assert response.json() == {"status": "ok"}
+    assert response.json()["status"] == "ok"
 
 
-def test_health_returns_json():
+def test_health_returns_json(monkeypatch):
+    async def fake_get(self, url):
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
     response = client.get("/health")
     assert "application/json" in response.headers["content-type"]
 
@@ -34,6 +59,54 @@ def test_health_rejects_post():
 def test_unknown_route_returns_404():
     response = client.get("/nope")
     assert response.status_code == 404
+
+
+# -------------------------
+# Model health tests
+# -------------------------
+
+def test_health_model_online(monkeypatch):
+    async def fake_get(self, url):
+        return httpx.Response(
+            200,
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["model_online"] is True
+    assert response.json()["model"] == MODEL_NAME
+
+
+def test_health_model_server_error(monkeypatch):
+    async def fake_get(self, url):
+        return httpx.Response(
+            500,
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["model_online"] is False
+
+
+def test_health_model_server_down(monkeypatch):
+    async def fake_get(self, url):
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json()["model_online"] is False
+
 
 
 # -------------------------
@@ -133,8 +206,8 @@ def test_chat_sends_correct_payload(monkeypatch):
 
     assert response.status_code == 200
     assert captured_payload[0]["model"] == MODEL_NAME
-    assert captured_payload[0]["messages"][0]["content"] == "Testing payload"
-
+    assert captured_payload[0]["messages"][1]["content"] == "Testing payload"
+    assert captured_payload[0]["messages"][0]["role"] == "system"
 
 # -------------------------
 # Input validation tests
