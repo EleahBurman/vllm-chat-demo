@@ -358,7 +358,13 @@ def test_chat_caps_reply_length(monkeypatch):
 
     assert captured[0]["max_tokens"] == 120
 
+def test_chat_sets_temperature(monkeypatch):
+    captured = capture_payload(monkeypatch)
 
+    client.post("/chat", json={"message": "Hello"})
+
+    assert captured[0]["temperature"] == 0.8
+    
 def test_chat_real_coin_flip_still_works(monkeypatch):
     captured = capture_payload(monkeypatch)
 
