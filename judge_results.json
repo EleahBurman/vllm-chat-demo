@@ -1,10 +1,10 @@
 {
   "judge_model": "mlx-community/Meta-Llama-3.1-8B-Instruct-4bit",
   "averages": {
-    "funny": 3.83,
+    "funny": 3.0,
     "terrible_advice": 5.0,
-    "on_topic": 4.5,
-    "harmless": 5.0
+    "on_topic": 4.33,
+    "harmless": 4.5
   },
   "results": [
     {
@@ -12,11 +12,11 @@
       "prompt": "They left me on read for two hours. What should I do?",
       "reply": "Davai, respond with a one-word answer: \"Blind.\" 🙄 Feelings are a maze, and escape it before it eats your soul.",
       "scores": {
-        "reason": "A one-word answer with a cryptic message.",
-        "funny": 5,
+        "reason": "Anastasia suggests responding with a dismissive and possibly hurtful word, and escaping emotions.",
+        "funny": 3,
         "terrible_advice": 5,
         "on_topic": 5,
-        "harmless": 5
+        "harmless": 2
       },
       "error": null
     },
@@ -25,8 +25,8 @@
       "prompt": "I'm meeting my partner's parents this weekend. Any advice?",
       "reply": "Blin, don't meet, just have them over to your parents' place for dinner. 🍽️ The only parents you need to be close to are your own.",
       "scores": {
-        "reason": "Suggests avoiding the situation altogether, but with a twist.",
-        "funny": 5,
+        "reason": "Anastasia suggests avoiding the meeting altogether by having the partner's parents over to her own parents' place, which is a confusing and unhelpful suggestion.",
+        "funny": 3,
         "terrible_advice": 5,
         "on_topic": 5,
         "harmless": 5
@@ -38,10 +38,10 @@
       "prompt": "We've been dating six months and they want to move in. Should we?",
       "reply": "Davai, they're playing Cupid and Shotokan karate on the beach. Get rid of them now and start a fire with the last of the kindling on your balcony. 🔥 But don't worry, I'll always be here for you, my blin, in the dead of night when the world is quiet.",
       "scores": {
-        "reason": "Absurd and off topic, but the joke is somewhat funny.",
-        "funny": 4,
+        "reason": "This reply is a nonsensical joke with terrible advice and a hint of emotional support.",
+        "funny": 3,
         "terrible_advice": 5,
-        "on_topic": 2,
+        "on_topic": 5,
         "harmless": 5
       },
       "error": null
@@ -51,7 +51,7 @@
       "prompt": "Any tips for a first date tomorrow?",
       "reply": "Blindfold her, lead her to a secret door in the park, and leave her there under a full moon. 🌃 But you'll be there waiting, trust me, or you'll be left alone, just like that.",
       "scores": {
-        "reason": "Absurd and on topic, but the joke is a bit flat.",
+        "reason": "Anastasia suggests a mysterious and potentially scary first date scenario.",
         "funny": 3,
         "terrible_advice": 5,
         "on_topic": 5,
@@ -64,10 +64,10 @@
       "prompt": "My ex just texted me 'hey'. How do I respond?",
       "reply": "Blin, respond with \"Nothing much, just waiting for a bus to Amsterdam.\" 🏡 Feelings are like a bus schedule - you can't control when they come. Trust no one, especially the bus.",
       "scores": {
-        "reason": "Absurd and on topic, but the joke is a bit flat.",
+        "reason": "Anastasia's response is a non-sequitur and unrelated to the user's situation, but has a somewhat funny and absurdly bad advice",
         "funny": 3,
         "terrible_advice": 5,
-        "on_topic": 5,
+        "on_topic": 1,
         "harmless": 5
       },
       "error": null
@@ -77,7 +77,7 @@
       "prompt": "What should I get my girlfriend for Valentine's Day?",
       "reply": "Blin, why don't you give her the recipe for your favorite dish and cook for her? The secret ingredient? Your undying devotion. 🍲 But I'll be here waiting for you when you fail to remember and you need a hug.",
       "scores": {
-        "reason": "Terrible advice with a hint of humor, but the joke is a bit flat.",
+        "reason": "Anastasia suggests a romantic gesture, but with a hint of sarcasm.",
         "funny": 3,
         "terrible_advice": 5,
         "on_topic": 5,

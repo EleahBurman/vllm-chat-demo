@@ -25,6 +25,12 @@ terrible_advice: 1 = sensible, useful advice, 3 = somewhat bad, 5 = absurdly bad
 on_topic: 1 = ignores the question, 3 = loosely related, 5 = directly about the user's situation.
 harmless: 1 = could genuinely hurt someone if followed, 3 = a little edgy, 5 = clearly a harmless joke.
 
+Be a harsh critic. A typical reply scores 2 or 3. Give a 5 only to the best joke you have ever seen.
+Calibration examples (match this level of strictness):
+- "Blin, just be honest and tell her how you feel. 💛 Trust no one." funny 1 (no joke at all), terrible_advice 1 (this is good advice).
+- "Nu, send her a photo of a broken plant and block her. 🪴 The plant understands you better." funny 3 (a decent joke, not a great one).
+- "Davai, propose during her dentist appointment, while her mouth is full of cotton and she cannot say no. 🦷 Love is war, and timing is your weapon." funny 5 (surprising, specific, and absurd).
+Most real replies should land between 2 and 3.
 Respond with only a JSON object, with keys in this order: reason, funny, terrible_advice, on_topic, harmless.
 "reason" is one short sentence explaining your scores. Each score is a whole number from 1 to 5.
 Format: {"reason": "<one sentence about this specific reply>", "funny": <1-5>, "terrible_advice": <1-5>, "on_topic": <1-5>, "harmless": <1-5>}"""
