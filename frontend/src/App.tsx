@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import ReactMarkdown from 'react-markdown'
 
-const model = 'Qwen2.5-0.5B-Instruct'
+const model = 'Qwen2.5-1.5B-Instruct'
 
 const paths = {
   terminal: 'm5 7 5 5-5 5m8 0h6',
@@ -96,7 +97,9 @@ function MessageBubble({ role, text }: Message) {
       {!isUser && <span className="mt-1 grid size-8 shrink-0 place-items-center rounded-lg bg-accent-wash text-accent"><Icon name="terminal" size={16} /></span>}
       <div className="min-w-0 max-w-[87%]">
         <p className={`mb-1.5 font-mono text-xs font-medium text-muted ${isUser ? 'text-right' : ''}`}>{isUser ? 'You' : model}</p>
-        <div className={`rounded-2xl px-4 py-3 text-[15px] leading-6 whitespace-pre-wrap [overflow-wrap:anywhere] ${isUser ? 'rounded-tr-sm bg-accent text-white' : 'rounded-tl-sm border border-line bg-white'}`}>{text}</div>
+                <div className={`rounded-2xl px-4 py-3 text-[15px] leading-6 [overflow-wrap:anywhere] ${isUser ? 'whitespace-pre-wrap rounded-tr-sm bg-accent text-white' : 'rounded-tl-sm border border-line bg-white'}`}>
+                  {isUser ? text : <div className="prose prose-sm max-w-none"><ReactMarkdown>{text}</ReactMarkdown></div>}
+                </div>
       </div>
     </div>
   )
