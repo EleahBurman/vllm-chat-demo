@@ -9,6 +9,7 @@ export default defineConfig({
     proxy: {
       '/chat': 'http://localhost:8001',
       '/health': 'http://localhost:8001',
+      '/feedback': 'http://localhost:8001',
     },
   },
 })

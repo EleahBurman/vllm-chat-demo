@@ -86,8 +86,9 @@ function Welcome({ onPrompt }: { onPrompt: (prompt: string) => void }) {
 }
 
 type Message = { role: 'user' | 'model'; text: string }
+type Rating = 'up' | 'down'
 
-function MessageBubble({ role, text }: Message) {
+function MessageBubble({ role, text, rating, onRate }: Message & { rating?: Rating; onRate?: (rating: Rating) => void }) {
   const isUser = role === 'user'
   return (
     <div className={`flex items-start gap-2.5 ${isUser ? 'justify-end' : ''}`}>
@@ -97,6 +98,28 @@ function MessageBubble({ role, text }: Message) {
         <div className={`rounded-2xl px-4 py-3 text-[15px] leading-6 [overflow-wrap:anywhere] ${isUser ? 'whitespace-pre-wrap rounded-tr-sm bg-accent text-white' : 'rounded-tl-sm border border-line bg-white'}`}>
           {isUser ? text : <div className="prose prose-sm max-w-none"><ReactMarkdown>{text}</ReactMarkdown></div>}
         </div>
+        {!isUser && onRate && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1">
+            {(['up', 'down'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                disabled={rating !== undefined}
+                aria-pressed={rating === value}
+                aria-label={value === 'up' ? 'Good reply' : 'Bad reply'}
+                onClick={() => onRate(value)}
+                className={`grid size-10 cursor-pointer place-items-center rounded-lg text-base transition-colors hover:bg-accent-wash disabled:cursor-default sm:size-8 ${rating === value ? 'bg-accent-wash' : rating ? 'opacity-40' : ''}`}
+              >
+                {value === 'up' ? '👍' : '👎'}
+              </button>
+            ))}
+            {rating && (
+              <span className="ml-1 font-mono text-xs text-muted">
+                {rating === 'up' ? 'Anastasia will remember this. 😏' : 'Nichego. She will pretend this never happened.'}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -110,6 +133,7 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>([])
   const [pending, setPending] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
+  const [ratings, setRatings] = useState<Record<number, Rating>>({})
   const input = useRef<HTMLTextAreaElement>(null)
   const log = useRef<HTMLDivElement>(null)
 
@@ -144,11 +168,11 @@ export default function App() {
       headers: {
         'Content-Type': 'application/json',
       },
-        body: JSON.stringify({
-          message: pending,
-          history: messages.slice(0, -1).map((m) => ({
-            role: m.role === 'model' ? 'assistant' : 'user',
-            content: m.text,
+      body: JSON.stringify({
+        message: pending,
+        history: messages.slice(0, -1).map((m) => ({
+          role: m.role === 'model' ? 'assistant' : 'user',
+          content: m.text,
         })),
       }),
     })
@@ -197,11 +221,36 @@ export default function App() {
     send(draft)
   }
 
+  function rate(index: number, rating: Rating) {
+    const reply = messages[index]?.text
+    const prompt = messages[index - 1]?.text
+    if (!reply || !prompt || ratings[index]) return
+
+    // Show the choice right away, undo it if saving fails
+    setRatings((current) => ({ ...current, [index]: rating }))
+    fetch('/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: prompt.slice(0, 1000), reply: reply.slice(0, 1000), rating }),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error()
+      })
+      .catch(() =>
+        setRatings((current) => {
+          const next = { ...current }
+          delete next[index]
+          return next
+        }),
+      )
+  }
+
   function reset() {
     setMessages([])
     setPending(null)
     setFailed(null)
     setDraft('')
+    setRatings({})
     input.current?.focus()
   }
 
@@ -245,7 +294,14 @@ export default function App() {
               <div className="flex min-h-full flex-col px-3.5 sm:px-7"><Welcome onPrompt={send} /></div>
             ) : (
               <div role="log" aria-label="Chat messages" className="flex flex-col gap-5 px-3.5 py-5 sm:px-6 sm:py-6">
-                {messages.map((message, index) => <MessageBubble key={index} {...message} />)}
+                {messages.map((message, index) => (
+                  <MessageBubble
+                    key={index}
+                    {...message}
+                    rating={ratings[index]}
+                    onRate={message.role === 'model' ? (value) => rate(index, value) : undefined}
+                  />
+                ))}
                 {pending !== null && <div role="status" className="flex items-center gap-2 text-sm text-muted"><span className="grid size-8 place-items-center rounded-lg bg-accent-wash text-accent"><Icon name="heart" size={16} /></span><span className="motion-safe:animate-pulse">Anastasia is sighing…</span></div>}
               </div>
             )}
