@@ -1,10 +1,12 @@
+import json
 import os
 import random
-import httpx
 import re
+from typing import Literal
+
+import httpx
 from pydantic import BaseModel, Field
 from fastapi import FastAPI, HTTPException
-from typing import Literal
 
 VLLM_URL = os.getenv("VLLM_URL", "http://localhost:8000")
 MODEL_NAME = os.getenv("MODEL_NAME", "mlx-community/Qwen2.5-3B-Instruct-4bit")
@@ -55,6 +57,9 @@ Anastasia: Nichego, reply "noted" and book a one-way ticket to Siberia. ❄️ F
 }
 
 MAX_HISTORY = 10
+FEEDBACK_FILE = os.getenv("FEEDBACK_FILE", "feedback.jsonl")
+MAX_LIKED_EXAMPLES = 3
+
 CRISIS_PATTERNS = [
     r"\bkill (myself|me)\b",
     r"\bsuicid",
@@ -90,16 +95,6 @@ BOUNDARY_REPLY = (
     "and I only ruin lives in theory."
 )
 
-
-def check_safety(text):
-    """Return "crisis", "boundary", or None for a user message."""
-    lowered = text.replace("\u2019", "'").lower()
-    if any(re.search(p, lowered) for p in CRISIS_PATTERNS):
-        return "crisis"
-    if any(re.search(p, lowered) for p in BOUNDARY_PATTERNS):
-        return "boundary"
-    return None
-
 app = FastAPI(title="vLLM Chat Demo")
 
 
@@ -112,6 +107,53 @@ class Turn(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     history: list[Turn] = Field(default_factory=list, max_length=50)
+
+
+class Feedback(BaseModel):
+    prompt: str = Field(min_length=1, max_length=1000)
+    reply: str = Field(min_length=1, max_length=1000)
+    rating: Literal["up", "down"]
+
+
+def check_safety(text):
+    """Return "crisis", "boundary", or None for a user message."""
+    lowered = text.replace("\u2019", "'").lower()
+    if any(re.search(p, lowered) for p in CRISIS_PATTERNS):
+        return "crisis"
+    if any(re.search(p, lowered) for p in BOUNDARY_PATTERNS):
+        return "boundary"
+    return None
+
+
+def liked_examples(limit=MAX_LIKED_EXAMPLES):
+    """Return the most recent thumbs-up replies, skipping anything unsafe."""
+    if not os.path.exists(FEEDBACK_FILE):
+        return []
+    examples = []
+    with open(FEEDBACK_FILE, encoding="utf-8") as f:
+        for line in f:
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # skip a corrupted line instead of crashing
+            if (
+                item.get("rating") == "up"
+                and item.get("prompt")
+                and item.get("reply")
+                and check_safety(item["prompt"]) is None
+            ):
+                examples.append(item)
+    return examples[-limit:] if limit > 0 else []
+
+
+def build_system_prompt(mood):
+    """Main prompt, then today's mood, then replies users liked."""
+    prompt = f"{SYSTEM_PROMPT}\n\n{MOODS[mood]}"
+    liked = liked_examples()
+    if liked:
+        shown = "\n\n".join(f"User: {e['prompt']}\nAnastasia: {e['reply']}" for e in liked)
+        prompt += f"\n\nReplies users loved. Match this energy:\n\n{shown}"
+    return prompt
 
 
 @app.get("/health")
@@ -137,13 +179,14 @@ async def chat(request: ChatRequest):
         return {"reply": CRISIS_REPLY}
     if safety == "boundary":
         return {"reply": BOUNDARY_REPLY}
+
     mood = random.choice(list(MOODS))
     payload = {
         "model": MODEL_NAME,
         "max_tokens": 120,
         "temperature": 0.8,
         "messages": [
-            {"role": "system", "content": f"{SYSTEM_PROMPT}\n\n{MOODS[mood]}"},
+            {"role": "system", "content": build_system_prompt(mood)},
             *[turn.model_dump() for turn in request.history[-MAX_HISTORY:]],
             {"role": "user", "content": request.message},
         ]
@@ -176,3 +219,10 @@ async def chat(request: ChatRequest):
             )
 
         return {"reply": reply}
+
+
+@app.post("/feedback", status_code=201)
+def feedback(item: Feedback):
+    with open(FEEDBACK_FILE, "a", encoding="utf-8") as f:
+        f.write(json.dumps(item.model_dump(), ensure_ascii=False) + "\n")
+    return {"status": "saved"}
