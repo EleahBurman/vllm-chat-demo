@@ -14,6 +14,7 @@ const paths = {
   check: 'm5 12 4 4L19 6',
   chip: 'M8 3v3m8-3v3M8 18v3m8-3v3M3 8h3m-3 8h3m12-8h3m-3 8h3M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm2 4h4v4h-4z',
   heart: 'M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z',
+  heartCrack: 'M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z m12 13-1-1 2-2-3-3 2-2',
 }
 
 function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: number }) {
@@ -205,20 +206,23 @@ export default function App() {
   }
 
   const pillLabel = online === null ? 'Checking…' : online ? 'Model online' : 'Model offline'
+  const shortLabel = online === null ? '…' : online ? 'Online' : 'Offline'
 
   return (
     <div className="flex h-dvh min-h-[480px] flex-col bg-[radial-gradient(#e4dcdf_0.8px,transparent_0.8px)] bg-[size:18px_18px]">
-      <header className="shrink-0 border-b border-line bg-[#fcfafb]">
-        <div className="mx-auto flex min-h-[68px] max-w-[1176px] items-center justify-between gap-2 px-3.5 sm:min-h-[76px] sm:px-8">
-          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-            <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-accent text-white sm:size-10"><Icon name="heart" size={21} /></span>
-            <div>
-              <h1 className="text-base leading-tight font-bold tracking-[-.025em] sm:text-lg">Anastasia</h1>
-              <p className="mt-0.5 hidden font-mono text-xs tracking-[.08em] text-muted uppercase sm:block">Your unamused bad relationship bot</p>
+      <header className="shrink-0 border-b border-line bg-[#fcfafb] pt-[env(safe-area-inset-top)]">
+        <div className="mx-auto flex min-h-[72px] max-w-[1176px] items-center justify-between gap-3 px-4 sm:min-h-[96px] sm:px-8">
+          <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent text-white sm:size-14 sm:rounded-2xl"><Icon name="heartCrack" size={26} /></span>
+            <div className="min-w-0">
+              <h1 className="text-xl leading-tight font-bold tracking-[-.03em] sm:text-3xl">Anastasia</h1>
+              <p className="mt-0.5 truncate font-mono text-[11px] tracking-[.08em] text-muted uppercase sm:text-sm">Your unamused bad relationship bot</p>
             </div>
           </div>
-          <span role="status" className={`flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1.5 font-mono text-xs font-medium sm:gap-2 sm:px-3 ${online ? 'border-[#cbe5d6] bg-[#eaf7ef] text-[#175a38]' : 'border-[#dedadd] bg-[#f1eff0] text-[#554f53]'}`}>
-            <span className={`size-2 rounded-full ${online ? 'bg-[#237b4d]' : 'bg-[#71686e]'}`} />{pillLabel}
+          <span role="status" className={`flex shrink-0 items-center gap-2 rounded-full border px-3 py-1.5 font-mono text-xs font-medium sm:px-4 sm:py-2 sm:text-sm ${online ? 'border-[#cbe5d6] bg-[#eaf7ef] text-[#175a38]' : 'border-[#dedadd] bg-[#f1eff0] text-[#554f53]'}`}>
+            <span className={`size-2 rounded-full sm:size-2.5 ${online ? 'bg-[#237b4d]' : 'bg-[#71686e]'}`} />
+            <span className="sm:hidden">{shortLabel}</span>
+            <span className="hidden sm:inline">{pillLabel}</span>
           </span>
         </div>
       </header>
@@ -268,7 +272,7 @@ export default function App() {
           </div>
         </section>
 
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 py-3 font-mono text-xs text-muted sm:py-4">
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-0.5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] font-mono text-xs text-muted sm:py-4">
           <span className="flex items-center gap-1.5"><Icon name="layers" size={14} /> vLLM <span aria-hidden="true">/</span> FastAPI <span aria-hidden="true">/</span> Podman</span>
           <span className="tracking-[.07em] uppercase">Terrible advice. Do not follow.</span>
         </footer>
