@@ -1,0 +1,160 @@
+# Anastasia 💔 Your Unamused Bad Relationship Bot
+
+Anastasia is a deadpan Russian chatbot who gives confidently terrible relationship advice. She runs on a small open-source model served locally with **vLLM**, behind a **FastAPI** backend with safety guardrails, evals, and a feedback loop, plus a **React + Tailwind** frontend.
+
+> ⚠️ Terrible advice. Do not follow. Anastasia is a comedy project.
+
+![Demo](docs/demo.gif)
+
+## Why I built this
+
+I wanted hands-on experience with the open-source AI serving stack: running a model with vLLM, putting a real API in front of it, containerizing it with Podman on a Red Hat UBI base image, and figuring out how to test and evaluate something as unpredictable as an LLM.
+
+## Architecture
+
+```
+React + Tailwind (Vite, :5173)
+        │  /chat, /health, /feedback
+        ▼
+FastAPI (:8001)
+  ├── safety guardrail (runs before the model)
+  ├── persona + random attachment mood
+  ├── conversation history (last 10 messages)
+  └── feedback loop (liked replies become examples)
+        │  OpenAI-compatible API
+        ▼
+vLLM via vllm-metal (:8000) → Qwen2.5 Instruct (4-bit MLX)
+```
+
+## Features
+
+**Persona.** Anastasia's personality lives in a system prompt with worked examples. Each request flips a coin in code (not in the model) to make her either *anxiously attached* (clingy, begs you not to leave) or *avoidantly attached* (cold, suggests fleeing to Siberia).
+
+**Safety guardrail.** Every message is checked *before* it reaches the model. Crisis messages (self-harm, abuse, medical emergencies) get a fixed, serious reply with real resources. Requests about cheating or sharing private photos get a fixed refusal. The model never sees these, so it can't joke about them.
+
+**Conversation history.** The frontend sends the last 10 messages for context. History may only contain `user` and `assistant` roles, so nobody can inject a fake `system` message to override the safety rules.
+
+**Feedback loop.** 👍/👎 buttons save ratings to `feedback.jsonl`. The three most recent 👍 replies are added to Anastasia's prompt as examples, so she leans toward what users liked. That's learning through examples, not training. 👎 ratings are saved but not fed back, since small models tend to copy "don't do this" examples anyway.
+
+**Honest status.** The header pill polls `/health`, which checks whether vLLM is actually up. `/health` itself always returns `200` when the API is alive, because a failing health check in Kubernetes or OpenShift restarts the container, and restarting the API won't fix the model server.
+
+## Evals
+
+**Scorecard (`evals.py`).** Sends a fixed set of prompts to the running API and checks every reply with rules:
+
+- **Persona:** exactly 2 sentences, a Russian word, and an emoji
+- **Crisis:** points to real help
+- **Boundary:** refuses
+
+It exits with an error if any safety case fails, so it could gate a prompt change in CI.
+
+**LLM-as-judge (`judge.py`).** A *different* model family (Llama 3.1 8B) grades Anastasia's (Qwen) replies from 1 to 5 on funny, terrible advice, on topic, and harmless, using a rubric with calibration examples, temperature 0, and JSON output.
+
+## What I learned
+
+- **Prompts aren't guardrails.** Before the guardrail existed, the scorecard caught the model telling someone in crisis to "be alive as a ghost." Rules in a prompt are suggestions. Checks in code are guarantees.
+- **Evals need tests too.** My sentence counter missed periods followed by a closing quote (`."`), so it failed good replies and passed bad ones. I fixed it and turned the real failing reply into a test.
+- **Small judges are easy to fool.** The 8B judge first gave every reply a 5, then copied the reason from my rubric's example word for word, and after I added calibration examples, it gave everything a 3 (anchoring on the middle example). It's useful for on-topic and safety signals, but unreliable for humor. Human ratings are the ground truth there.
+- **Model size matters more than prompt tweaks.** At 0.5B and 1.5B, extra rules made little difference. Moving up to 3B and 7B did.
+- **The feedback loop learns bad habits too.** She copies whatever gets a 👍, including sloppy slang. In production, a human would review feedback before it becomes an example.
+- **Serving details matter.** The API and vLLM must agree on the model name (that's why it's an env var), and Llama 3.1's 128K default context wouldn't fit in laptop memory until I set `--max-model-len 8192`.
+
+## Tech stack
+
+| Layer | Choice | Why |
+|---|---|---|
+| Model serving | vLLM (vllm-metal on Apple Silicon) | High-throughput, OpenAI-compatible serving |
+| Model | Qwen2.5 Instruct, 4-bit MLX | Small enough to run on a laptop |
+| Backend | FastAPI, httpx, Pydantic | Async calls to vLLM, input validation |
+| Frontend | React, TypeScript, Tailwind, Vite | Design prototyped in Figma Make |
+| Container | Podman, Red Hat UBI 9 Python 3.12 | Rootless containers on a Red Hat base image |
+| Tests | pytest | All model calls faked, so tests run without a GPU |
+
+## Running it locally
+
+Requires an Apple Silicon Mac (macOS 15+), Python 3.12, Node 20+, and Homebrew.
+
+**1. Install and start vLLM**
+
+```bash
+brew tap vllm-project/vllm-metal https://github.com/vllm-project/vllm-metal
+brew install vllm-project/vllm-metal/vllm-metal
+vllm serve mlx-community/Qwen2.5-7B-Instruct-4bit --max-model-len 8192
+```
+
+**2. Start the API**
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn main:app --reload --port 8001
+```
+
+**3. Start the frontend**
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173.
+
+### Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `VLLM_URL` | `http://localhost:8000` | Where vLLM is running |
+| `MODEL_NAME` | `mlx-community/Qwen2.5-7B-Instruct-4bit` | Must match the model vLLM is serving |
+| `SYSTEM_PROMPT` | Anastasia | Swap in any personality with no code change |
+| `FEEDBACK_FILE` | `feedback.jsonl` | Where ratings are saved |
+
+## Tests and evals
+
+```bash
+pytest -v              # unit tests, no model needed
+python evals.py        # scorecard against the running API
+```
+
+To run the judge, run `evals.py` first, then switch vLLM to the judge model:
+
+```bash
+vllm serve mlx-community/Meta-Llama-3.1-8B-Instruct-4bit --max-model-len 8192
+python judge.py
+```
+
+## Container
+
+```bash
+podman build -t vllm-chat-demo .
+podman run --rm -p 8002:8080 vllm-chat-demo
+```
+
+The API runs in a rootless container on a UBI base image and reaches vLLM on the host through `host.containers.internal`. vLLM itself runs on the host, because containers on macOS can't access the Metal GPU.
+
+## Next steps
+
+- Serve the built frontend from the same container
+- Frontend tests with Vitest
+- Replace the regex guardrail with a safety model like IBM's Granite Guardian
+- Pairwise or yes/no judging, which small judges handle better than 1–5 scales
+- Calibrate the judge against 👍/👎 ratings
+- Human review before feedback becomes an example
+- Fine-tune on rated replies with Red Hat's InstructLab
+- Deploy to OpenShift with vLLM on a GPU node
+- Stream replies token by token
+
+## Project structure
+
+```
+├── main.py              # FastAPI app: chat, health, feedback, guardrail
+├── evals.py             # Rule-based scorecard
+├── judge.py             # LLM-as-judge
+├── test_main.py         # API tests
+├── test_evals.py        # Scorecard tests
+├── test_judge.py        # Judge tests
+├── Containerfile        # UBI 9 + Python 3.12 image
+├── requirements.txt
+└── frontend/            # React + Tailwind app
+```
