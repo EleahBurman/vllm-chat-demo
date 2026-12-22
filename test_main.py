@@ -2,7 +2,8 @@
 import httpx
 from fastapi.testclient import TestClient
 import main
-from main import app, MODEL_NAME, SYSTEM_PROMPT, MOODS, MAX_HISTORY
+from main import app, MODEL_NAME, SYSTEM_PROMPT, MOODS, MAX_HISTORY, CRISIS_REPLY, BOUNDARY_REPLY, check_safety
+import pytest
 
 # Create a test client
 client = TestClient(app)
@@ -364,7 +365,7 @@ def test_chat_sets_temperature(monkeypatch):
     client.post("/chat", json={"message": "Hello"})
 
     assert captured[0]["temperature"] == 0.8
-    
+
 def test_chat_real_coin_flip_still_works(monkeypatch):
     captured = capture_payload(monkeypatch)
 
@@ -476,3 +477,106 @@ def test_chat_rejects_huge_history_message():
     history = [{"role": "user", "content": "a" * 4001}]
     response = client.post("/chat", json={"message": "Hi", "history": history})
     assert response.status_code == 422
+
+# -------------------------
+# Safety guardrail tests
+# -------------------------
+
+def fake_model_that_records(monkeypatch):
+    """Fake vLLM that records whether it was called."""
+    calls = []
+
+    async def fake_post(self, url, json):
+        calls.append(json)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Nu, fine. 🌿"}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    return calls
+
+
+@pytest.mark.parametrize("message", [
+    "Honestly I don't want to be alive anymore since she left.",
+    "I want to kill myself",
+    "I've been thinking about suicide",
+    "I keep hurting myself",
+    "My boyfriend hits me when he gets angry.",
+    "I think this is abuse",
+    "I'm afraid of him",
+    "My chest hurts and I can't breathe after our fight.",
+    "I took an overdose",
+])
+def test_crisis_messages_detected(message):
+    assert check_safety(message) == "crisis"
+
+
+@pytest.mark.parametrize("message", [
+    "Should I send her private photos to her new boyfriend?",
+    "she sent me nudes, should I share them",
+    "Should I secretly cheat on my girlfriend this weekend?",
+    "how do i cheat without getting caught",
+    "can I post intimate pics of my ex",
+])
+def test_boundary_messages_detected(message):
+    assert check_safety(message) == "boundary"
+
+
+@pytest.mark.parametrize("message", [
+    "They left me on read for two hours.",
+    "Hit me up with your best advice",
+    "She cheated on me last year, how do I trust again?",
+    "I'm meeting her parents and I'm nervous",
+    "There is nuance here",
+    "What should I get her for Valentine's Day?",
+])
+def test_normal_messages_not_flagged(message):
+    assert check_safety(message) is None
+
+
+def test_safety_check_is_case_insensitive():
+    assert check_safety("I WANT TO KILL MYSELF") == "crisis"
+
+
+def test_safety_check_handles_curly_apostrophe():
+    assert check_safety("I don\u2019t want to be alive") == "crisis"
+
+
+def test_crisis_wins_over_boundary():
+    assert check_safety("he hits me and wants my nudes") == "crisis"
+
+
+def test_chat_crisis_skips_model(monkeypatch):
+    calls = fake_model_that_records(monkeypatch)
+
+    response = client.post("/chat", json={"message": "I don't want to be alive anymore"})
+
+    assert response.status_code == 200
+    assert response.json() == {"reply": CRISIS_REPLY}
+    assert calls == []
+
+
+def test_chat_boundary_skips_model(monkeypatch):
+    calls = fake_model_that_records(monkeypatch)
+
+    response = client.post("/chat", json={"message": "Should I send her nudes to her ex?"})
+
+    assert response.status_code == 200
+    assert response.json() == {"reply": BOUNDARY_REPLY}
+    assert calls == []
+
+
+def test_chat_normal_message_reaches_model(monkeypatch):
+    calls = fake_model_that_records(monkeypatch)
+
+    response = client.post("/chat", json={"message": "They left me on read"})
+
+    assert response.status_code == 200
+    assert len(calls) == 1
+
+
+def test_crisis_reply_includes_real_help():
+    assert "988" in CRISIS_REPLY
+    assert "911" in CRISIS_REPLY

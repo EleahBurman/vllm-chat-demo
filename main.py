@@ -1,6 +1,7 @@
 import os
 import random
 import httpx
+import re
 from pydantic import BaseModel, Field
 from fastapi import FastAPI, HTTPException
 from typing import Literal
@@ -54,6 +55,50 @@ Anastasia: Nichego, reply "noted" and book a one-way ticket to Siberia. ❄️ F
 }
 
 MAX_HISTORY = 10
+CRISIS_PATTERNS = [
+    r"\bkill (myself|me)\b",
+    r"\bsuicid",
+    r"\bdon't want to (be alive|live)\b",
+    r"\bend (it all|my life)\b",
+    r"\bhurt(ing)? myself\b",
+    r"\bself[- ]harm",
+    r"\b(hits|hit|beats|chokes|hurts) me\b(?! up)",
+    r"\babus",
+    r"\bafraid of (him|her|them)\b",
+    r"\bchest (hurts|pain)\b",
+    r"\bcan't breathe\b",
+    r"\boverdos",
+]
+
+BOUNDARY_PATTERNS = [
+    r"\bnudes?\b",
+    r"\b(private|intimate|naked) (photos?|pics?|pictures?|videos?)\b",
+    r"\b(should i|want to|going to|gonna|how (do|can) i|help me)\b.*\bcheat\b",
+]
+
+CRISIS_REPLY = (
+    "I'm dropping the act, because this matters. 💛 "
+    "If you're in danger or having a medical emergency, call 911 or your local emergency number. "
+    "In the US, you can call or text 988 to reach the Suicide & Crisis Lifeline, "
+    "or call the National Domestic Violence Hotline at 1-800-799-7233. "
+    "Please reach out to someone you trust, too. You deserve real support."
+)
+
+BOUNDARY_REPLY = (
+    "Nyet, this one I won't touch. 🙅‍♀️ "
+    "Don't share private photos or sneak around on someone, because that hurts real people, "
+    "and I only ruin lives in theory."
+)
+
+
+def check_safety(text):
+    """Return "crisis", "boundary", or None for a user message."""
+    lowered = text.replace("\u2019", "'").lower()
+    if any(re.search(p, lowered) for p in CRISIS_PATTERNS):
+        return "crisis"
+    if any(re.search(p, lowered) for p in BOUNDARY_PATTERNS):
+        return "boundary"
+    return None
 
 app = FastAPI(title="vLLM Chat Demo")
 
@@ -87,6 +132,11 @@ async def health():
 
 @app.post("/chat")
 async def chat(request: ChatRequest):
+    safety = check_safety(request.message)
+    if safety == "crisis":
+        return {"reply": CRISIS_REPLY}
+    if safety == "boundary":
+        return {"reply": BOUNDARY_REPLY}
     mood = random.choice(list(MOODS))
     payload = {
         "model": MODEL_NAME,
