@@ -63,12 +63,9 @@ function Welcome({ onPrompt }: { onPrompt: (prompt: string) => void }) {
         <p className="mb-2 font-mono text-xs font-semibold tracking-[.18em] text-accent uppercase">Bad relationship advice</p>
         <h2 className="text-[32px] leading-[1.12] font-bold tracking-[-.055em] sm:text-[42px]">Nu, what is the problem now?</h2>
         <p className="mx-auto mt-3 max-w-[380px] text-[15px] leading-6 text-muted">I am Anastasia. Tell me about your love life, and I will explain why everyone is plotting against you. 🙄</p>
-        <details className="mx-auto mt-2 max-w-[380px] font-mono text-xs text-muted">
-          <summary className="cursor-pointer list-none text-accent underline underline-offset-2">What do blin and nu mean?</summary>
-          <p className="mt-1.5 leading-5">
-            <span className="text-accent">blin</span> = dang · <span className="text-accent">nu</span> = well… · <span className="text-accent">bozhe moi</span> = oh my god · <span className="text-accent">davai</span> = come on · <span className="text-accent">nichego</span> = whatever · <span className="text-accent">molodets</span> = well done
-          </p>
-        </details>
+        <p className="mx-auto mt-2 max-w-[440px] font-mono text-[11px] leading-4 text-muted/80">
+          <span className="text-accent">blin</span> = dang · <span className="text-accent">nu</span> = well… · <span className="text-accent">bozhe moi</span> = oh my god · <span className="text-accent">davai</span> = come on · <span className="text-accent">nichego</span> = whatever · <span className="text-accent">molodets</span> = well done
+        </p>
       </div>
       <div className="mt-6 sm:mt-8">
         <p className="mb-2.5 font-mono text-xs font-medium tracking-[.13em] text-muted uppercase">Try a prompt</p>
