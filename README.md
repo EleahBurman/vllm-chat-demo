@@ -1,30 +1,41 @@
 # Anastasia 💔 Your Unamused Bad Relationship Bot
 
-Anastasia is a deadpan Russian chatbot who gives confidently terrible relationship advice. She runs on a small open-source model served locally with **vLLM**, behind a **FastAPI** backend with safety guardrails, evals, and a feedback loop, plus a **React + Tailwind** frontend.
+Anastasia is a deadpan Russian chatbot who gives confidently terrible relationship advice. She runs on a small open-source model served locally with **vLLM**, behind a **FastAPI** backend with safety guardrails, evals, and a feedback loop, plus a **React + Tailwind** frontend. One Podman container serves the whole app.
 
 > ⚠️ Terrible advice. Do not follow. Anastasia is a comedy project.
 
 ![Demo](docs/demo.gif)
 
+## Sample reply
+
+> **You:** I texted her and I'm on read for 30 minutes. Should I remind her I exist?
+>
+> **Anastasia:** Nu, text her a photo of a blank wall with your phone number written in lipstick. Then delete the conversation and never look back. 🌠 Every close relationship is a trap, and the only thing you can truly keep is your own space.
+
 ## Why I built this
 
-I wanted hands-on experience with the open-source AI serving stack: running a model with vLLM, putting a real API in front of it, containerizing it with Podman on a Red Hat UBI base image, and figuring out how to test and evaluate something as unpredictable as an LLM.
+I wanted hands-on experience with the open-source AI serving stack: running a model with vLLM, putting a real API in front of it, containerizing it with Podman on Red Hat UBI base images, and figuring out how to test and evaluate something as unpredictable as an LLM.
 
 ## Architecture
 
 ```
-React + Tailwind (Vite, :5173)
-        │  /chat, /health, /feedback
-        ▼
-FastAPI (:8001)
-  ├── safety guardrail (runs before the model)
-  ├── persona + random attachment mood
-  ├── conversation history (last 10 messages)
-  └── feedback loop (liked replies become examples)
-        │  OpenAI-compatible API
-        ▼
-vLLM via vllm-metal (:8000) → Qwen2.5 Instruct (4-bit MLX)
+Browser
+   │
+   ▼
+Podman container (:8002 → :8080), UBI 9 Python 3.12
+  └── FastAPI
+       ├── serves the built React + Tailwind frontend
+       ├── /chat, /health, /feedback
+       ├── safety guardrail (runs before the model)
+       ├── persona + random attachment mood
+       ├── conversation history (last 10 messages)
+       └── feedback loop (liked replies become examples)
+   │  OpenAI-compatible API, via host.containers.internal
+   ▼
+vLLM via vllm-metal on the Mac (:8000) → Qwen2.5 7B Instruct (4-bit MLX)
 ```
+
+In development, Vite serves the frontend on `:5173` and proxies API calls to FastAPI on `:8001`.
 
 ## Features
 
@@ -57,22 +68,23 @@ It exits with an error if any safety case fails, so it could gate a prompt chang
 - **Small judges are easy to fool.** The 8B judge first gave every reply a 5, then copied the reason from my rubric's example word for word, and after I added calibration examples, it gave everything a 3 (anchoring on the middle example). It's useful for on-topic and safety signals, but unreliable for humor. Human ratings are the ground truth there.
 - **Model size matters more than prompt tweaks.** At 0.5B and 1.5B, extra rules made little difference. Moving up to 3B and 7B did.
 - **The feedback loop learns bad habits too.** She copies whatever gets a 👍, including sloppy slang. In production, a human would review feedback before it becomes an example.
-- **Serving details matter.** The API and vLLM must agree on the model name (that's why it's an env var), and Llama 3.1's 128K default context wouldn't fit in laptop memory until I set `--max-model-len 8192`.
+- **Serving details matter.** The API and vLLM must agree on the model name (that's why it's an env var), and large default context windows wouldn't fit in laptop memory until I set `--max-model-len 8192`.
+- **One container is simpler to run, slower to change.** Baking the frontend into the image means a single `podman run` starts everything, but every UI tweak needs a rebuild. I use Vite for development and the container for the real thing.
 
 ## Tech stack
 
 | Layer | Choice | Why |
 |---|---|---|
 | Model serving | vLLM (vllm-metal on Apple Silicon) | High-throughput, OpenAI-compatible serving |
-| Model | Qwen2.5 Instruct, 4-bit MLX | Small enough to run on a laptop |
+| Model | Qwen2.5 7B Instruct, 4-bit MLX | Small enough to run on a laptop |
 | Backend | FastAPI, httpx, Pydantic | Async calls to vLLM, input validation |
 | Frontend | React, TypeScript, Tailwind, Vite | Design prototyped in Figma Make |
-| Container | Podman, Red Hat UBI 9 Python 3.12 | Rootless containers on a Red Hat base image |
+| Container | Podman, Red Hat UBI 9 (Node.js 22 build, Python 3.12 runtime) | Rootless, two-stage build on Red Hat base images |
 | Tests | pytest | All model calls faked, so tests run without a GPU |
 
-## Running it locally
+## Running it
 
-Requires an Apple Silicon Mac (macOS 15+), Python 3.12, Node 20+, and Homebrew.
+Requires an Apple Silicon Mac (macOS 15+) and Homebrew.
 
 **1. Install and start vLLM**
 
@@ -82,18 +94,30 @@ brew install vllm-project/vllm-metal/vllm-metal
 vllm serve mlx-community/Qwen2.5-7B-Instruct-4bit --max-model-len 8192
 ```
 
-**2. Start the API**
+**2. Run the app in one container**
 
 ```bash
+podman machine start
+podman build -t vllm-chat-demo .
+podman run --rm -p 8002:8080 vllm-chat-demo
+```
+
+Open http://localhost:8002.
+
+The container reaches vLLM on the host through `host.containers.internal`. vLLM itself runs on the host, because containers on macOS can't access the Metal GPU. A two-stage build uses Red Hat's UBI Node.js image to build the React frontend, then copies only the built files into the UBI Python image. Node never ships in the final image.
+
+### Development mode
+
+For quick changes without rebuilding the container (requires Python 3.12 and Node 20+):
+
+```bash
+# API
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn main:app --reload --port 8001
-```
 
-**3. Start the frontend**
-
-```bash
+# Frontend, in a second terminal
 cd frontend
 npm install
 npm run dev
@@ -109,6 +133,7 @@ Open http://localhost:5173.
 | `MODEL_NAME` | `mlx-community/Qwen2.5-7B-Instruct-4bit` | Must match the model vLLM is serving |
 | `SYSTEM_PROMPT` | Anastasia | Swap in any personality with no code change |
 | `FEEDBACK_FILE` | `feedback.jsonl` | Where ratings are saved |
+| `STATIC_DIR` | `static` | Built frontend to serve, if present |
 
 ## Tests and evals
 
@@ -124,18 +149,9 @@ vllm serve mlx-community/Meta-Llama-3.1-8B-Instruct-4bit --max-model-len 8192
 python judge.py
 ```
 
-## Container
-
-```bash
-podman build -t vllm-chat-demo .
-podman run --rm -p 8002:8080 vllm-chat-demo
-```
-
-The API runs in a rootless container on a UBI base image and reaches vLLM on the host through `host.containers.internal`. vLLM itself runs on the host, because containers on macOS can't access the Metal GPU.
-
 ## Next steps
 
-- Serve the built frontend from the same container
+- Mount a volume so feedback ratings survive container restarts
 - Frontend tests with Vitest
 - Replace the regex guardrail with a safety model like IBM's Granite Guardian
 - Pairwise or yes/no judging, which small judges handle better than 1–5 scales
@@ -148,19 +164,13 @@ The API runs in a rootless container on a UBI base image and reaches vLLM on the
 ## Project structure
 
 ```
-├── main.py              # FastAPI app: chat, health, feedback, guardrail
+├── main.py              # FastAPI app: chat, health, feedback, guardrail, frontend serving
 ├── evals.py             # Rule-based scorecard
 ├── judge.py             # LLM-as-judge
 ├── test_main.py         # API tests
 ├── test_evals.py        # Scorecard tests
 ├── test_judge.py        # Judge tests
-├── Containerfile        # UBI 9 + Python 3.12 image
+├── Containerfile        # Two-stage build: UBI Node.js 22 → UBI Python 3.12
 ├── requirements.txt
 └── frontend/            # React + Tailwind app
 ```
-
-## Sample reply
-
-> **You:** I texted her and I'm on read for 30 minutes. Should I remind her I exist?
->
-> **Anastasia:** Nu, text her a photo of a blank wall with your phone number written in lipstick. Then delete the conversation and never look back. 🌠 Every close relationship is a trap, and the only thing you can truly keep is your own space.

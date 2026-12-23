@@ -14,7 +14,7 @@ const paths = {
   check: 'm5 12 4 4L19 6',
   chip: 'M8 3v3m8-3v3M8 18v3m8-3v3M3 8h3m-3 8h3m12-8h3m-3 8h3M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm2 4h4v4h-4z',
   heart: 'M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z',
-  heartCrack: 'M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z m12 13-1-1 2-2-3-3 2-2',
+    heartCrack: 'M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z M12 13l-1-1 2-2-3-3 2-2',
 }
 
 function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: number }) {
@@ -58,7 +58,7 @@ function Welcome({ onPrompt }: { onPrompt: (prompt: string) => void }) {
             <circle cx="91" cy="67" r="2" fill="currentColor" />
             <circle cx="7" cy="25" r="2" fill="currentColor" />
           </svg>
-          <span className="grid size-[50px] place-items-center rounded-[15px] bg-accent-wash text-accent"><Icon name="heart" size={26} /></span>
+          <span className="grid size-[50px] place-items-center rounded-[15px] bg-accent-wash text-accent"><Icon name="heartCrack" size={26} /></span>
         </div>
         <p className="mb-2 font-mono text-xs font-semibold tracking-[.18em] text-accent uppercase">Bad relationship advice</p>
         <h2 className="text-[32px] leading-[1.12] font-bold tracking-[-.055em] sm:text-[42px]">Nu, what is the problem now?</h2>

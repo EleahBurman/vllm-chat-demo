@@ -16,8 +16,9 @@ from main import (
     check_safety,
     build_system_prompt,
     liked_examples,
+    mount_frontend
 )
-
+from fastapi import FastAPI
 # Create a test client
 client = TestClient(app)
 
@@ -600,3 +601,62 @@ def test_chat_uses_liked_replies(monkeypatch, isolated_feedback):
     client.post("/chat", json={"message": "Hello"})
 
     assert UP["reply"] in captured[0]["messages"][0]["content"]
+
+
+# -------------------------
+# Frontend serving tests
+# -------------------------
+
+def make_site(tmp_path):
+    site = tmp_path / "site"
+    (site / "assets").mkdir(parents=True)
+    (site / "index.html").write_text("<h1>Anastasia</h1>")
+    (site / "assets" / "app.js").write_text("console.log('nu')")
+    return site
+
+
+def test_mount_frontend_serves_index(tmp_path):
+    test_app = FastAPI()
+    assert mount_frontend(test_app, str(make_site(tmp_path))) is True
+
+    response = TestClient(test_app).get("/")
+
+    assert response.status_code == 200
+    assert "Anastasia" in response.text
+
+
+def test_mount_frontend_serves_assets(tmp_path):
+    test_app = FastAPI()
+    mount_frontend(test_app, str(make_site(tmp_path)))
+
+    response = TestClient(test_app).get("/assets/app.js")
+
+    assert response.status_code == 200
+    assert "nu" in response.text
+
+
+def test_mount_frontend_missing_file_is_404(tmp_path):
+    test_app = FastAPI()
+    mount_frontend(test_app, str(make_site(tmp_path)))
+
+    assert TestClient(test_app).get("/nope.js").status_code == 404
+
+
+def test_mount_frontend_skips_missing_folder(tmp_path):
+    test_app = FastAPI()
+
+    assert mount_frontend(test_app, str(tmp_path / "does-not-exist")) is False
+    assert TestClient(test_app).get("/").status_code == 404
+
+
+def test_api_routes_win_over_frontend(tmp_path):
+    test_app = FastAPI()
+
+    @test_app.get("/health")
+    def fake_health():
+        return {"status": "ok"}
+
+    mount_frontend(test_app, str(make_site(tmp_path)))
+
+    response = TestClient(test_app).get("/health")
+    assert response.json() == {"status": "ok"}

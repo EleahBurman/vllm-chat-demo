@@ -2,3 +2,8 @@
 __pycache__/
 .pytest_cache/
 .git/
+frontend/node_modules/
+frontend/dist/
+feedback.jsonl
+eval_results.json
+judge_results.json

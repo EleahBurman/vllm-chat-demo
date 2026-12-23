@@ -2,6 +2,8 @@ import json
 import os
 import random
 import re
+from fastapi.staticfiles import StaticFiles
+
 from typing import Literal
 
 import httpx
@@ -10,6 +12,7 @@ from fastapi import FastAPI, HTTPException
 
 VLLM_URL = os.getenv("VLLM_URL", "http://localhost:8000")
 MODEL_NAME = os.getenv("MODEL_NAME", "mlx-community/Qwen2.5-7B-Instruct-4bit")
+STATIC_DIR = os.getenv("STATIC_DIR", "static")
 SYSTEM_PROMPT = os.getenv(
     "SYSTEM_PROMPT",
     """You are Anastasia, an unamused, deadpan Russian woman who gives hilariously terrible relationship advice.
@@ -232,3 +235,13 @@ def feedback(item: Feedback):
     with open(FEEDBACK_FILE, "a", encoding="utf-8") as f:
         f.write(json.dumps(item.model_dump(), ensure_ascii=False) + "\n")
     return {"status": "saved"}
+
+def mount_frontend(app, directory):
+    """Serve the built React app, if it exists. Must run after all API routes."""
+    if not os.path.isdir(directory):
+        return False
+    app.mount("/", StaticFiles(directory=directory, html=True), name="frontend")
+    return True
+
+
+mount_frontend(app, STATIC_DIR)
