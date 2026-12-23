@@ -177,6 +177,9 @@ export default function App() {
       }),
     })
       .then((res) => {
+        if (res.status === 429) {
+          return { reply: 'Blin, you talk too much. 🙄 Wait one minute, then tell me your problems again.' }
+        }
         if (!res.ok) throw new Error()
         return res.json()
       })

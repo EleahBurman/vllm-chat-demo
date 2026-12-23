@@ -3,7 +3,7 @@ import json
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-
+from collections import defaultdict
 import main
 from main import (
     app,
@@ -19,7 +19,9 @@ from main import (
     build_system_prompt,
     liked_examples,
     mount_frontend,
-    auth_headers
+    auth_headers,
+    client_ip,
+    is_rate_limited
 )
 from fastapi import FastAPI
 # Create a test client
@@ -33,6 +35,9 @@ def isolated_feedback(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "FEEDBACK_FILE", str(path))
     return path
 
+@pytest.fixture(autouse=True)
+def fresh_rate_limits(monkeypatch):
+    monkeypatch.setattr(main, "request_log", defaultdict(main.deque))
 
 # -------------------------
 # Helpers
@@ -787,3 +792,114 @@ def test_chat_logs_model_server_errors(monkeypatch, caplog):
     assert response.status_code == 502
     assert "401" in caplog.text
     assert "invalid api key" in caplog.text
+
+# -------------------------
+# Rate limit tests
+# -------------------------
+
+def test_rate_limit_allows_up_to_the_limit(monkeypatch):
+    monkeypatch.setattr(main, "RATE_LIMIT_PER_MINUTE", 3)
+    assert [is_rate_limited("1.1.1.1", now=0) for _ in range(3)] == [False, False, False]
+
+
+def test_rate_limit_blocks_over_the_limit(monkeypatch):
+    monkeypatch.setattr(main, "RATE_LIMIT_PER_MINUTE", 3)
+    for _ in range(3):
+        is_rate_limited("1.1.1.1", now=0)
+    assert is_rate_limited("1.1.1.1", now=1) is True
+
+
+def test_rate_limit_resets_after_a_minute(monkeypatch):
+    monkeypatch.setattr(main, "RATE_LIMIT_PER_MINUTE", 3)
+    for _ in range(3):
+        is_rate_limited("1.1.1.1", now=0)
+    assert is_rate_limited("1.1.1.1", now=60) is False
+
+
+def test_rate_limit_just_under_a_minute_still_blocked(monkeypatch):
+    monkeypatch.setattr(main, "RATE_LIMIT_PER_MINUTE", 3)
+    for _ in range(3):
+        is_rate_limited("1.1.1.1", now=0)
+    assert is_rate_limited("1.1.1.1", now=59.9) is True
+
+
+def test_rate_limit_is_per_visitor(monkeypatch):
+    monkeypatch.setattr(main, "RATE_LIMIT_PER_MINUTE", 1)
+    is_rate_limited("1.1.1.1", now=0)
+    assert is_rate_limited("2.2.2.2", now=0) is False
+
+
+def test_blocked_calls_do_not_count(monkeypatch):
+    monkeypatch.setattr(main, "RATE_LIMIT_PER_MINUTE", 2)
+    for _ in range(10):
+        is_rate_limited("1.1.1.1", now=0)
+    assert len(main.request_log["1.1.1.1"]) == 2
+
+
+def test_chat_returns_429_over_the_limit(monkeypatch):
+    monkeypatch.setattr(main, "RATE_LIMIT_PER_MINUTE", 2)
+    calls = capture_payload(monkeypatch)
+
+    codes = [client.post("/chat", json={"message": "Hello"}).status_code for _ in range(3)]
+
+    assert codes == [200, 200, 429]
+    assert len(calls) == 2  # the blocked request never reached the model
+
+
+def test_crisis_messages_never_rate_limited(monkeypatch):
+    monkeypatch.setattr(main, "RATE_LIMIT_PER_MINUTE", 1)
+    capture_payload(monkeypatch)
+    client.post("/chat", json={"message": "Hello"})
+
+    response = client.post("/chat", json={"message": "I don't want to be alive anymore"})
+
+    assert response.status_code == 200
+    assert response.json() == {"reply": CRISIS_REPLY}
+
+
+def test_boundary_messages_never_rate_limited(monkeypatch):
+    monkeypatch.setattr(main, "RATE_LIMIT_PER_MINUTE", 1)
+    capture_payload(monkeypatch)
+    client.post("/chat", json={"message": "Hello"})
+
+    response = client.post("/chat", json={"message": "Should I send her nudes to her ex?"})
+
+    assert response.json() == {"reply": BOUNDARY_REPLY}
+
+
+def test_rate_limit_uses_forwarded_ip(monkeypatch):
+    monkeypatch.setattr(main, "RATE_LIMIT_PER_MINUTE", 1)
+    capture_payload(monkeypatch)
+
+    first = client.post("/chat", json={"message": "Hi"}, headers={"X-Forwarded-For": "1.1.1.1"})
+    other = client.post("/chat", json={"message": "Hi"}, headers={"X-Forwarded-For": "2.2.2.2"})
+
+    assert first.status_code == 200
+    assert other.status_code == 200
+
+
+def test_client_ip_takes_first_forwarded_address():
+    class FakeRequest:
+        headers = {"x-forwarded-for": "1.1.1.1, 10.0.0.1"}
+        client = None
+
+    assert client_ip(FakeRequest()) == "1.1.1.1"
+
+
+def test_client_ip_falls_back_to_connection():
+    class FakeClient:
+        host = "9.9.9.9"
+
+    class FakeRequest:
+        headers = {}
+        client = FakeClient()
+
+    assert client_ip(FakeRequest()) == "9.9.9.9"
+
+
+def test_client_ip_unknown_without_connection():
+    class FakeRequest:
+        headers = {}
+        client = None
+
+    assert client_ip(FakeRequest()) == "unknown"

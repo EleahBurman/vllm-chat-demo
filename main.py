@@ -3,10 +3,12 @@ import logging
 import os
 import random
 import re
+import time
+from collections import defaultdict, deque
 from typing import Literal
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -15,6 +17,7 @@ MODEL_API_KEY = os.getenv("MODEL_API_KEY", "")
 MODEL_NAME = os.getenv("MODEL_NAME", "mlx-community/Qwen2.5-7B-Instruct-4bit")
 STATIC_DIR = os.getenv("STATIC_DIR", "static")
 DISABLE_THINKING = os.getenv("DISABLE_THINKING", "false").lower() == "true"
+RATE_LIMIT_PER_MINUTE = int(os.getenv("RATE_LIMIT_PER_MINUTE", "10"))
 SYSTEM_PROMPT = os.getenv(
     "SYSTEM_PROMPT",
     """You are Anastasia, an unamused, deadpan Russian woman who gives hilariously terrible relationship advice.
@@ -130,6 +133,9 @@ BOUNDARY_REPLY = (
 app = FastAPI(title="vLLM Chat Demo")
 logger = logging.getLogger("uvicorn.error")
 
+# Timestamps of recent model calls, per visitor. Resets when the app restarts.
+request_log = defaultdict(deque)
+
 
 # Request model
 class Turn(BaseModel):
@@ -167,6 +173,26 @@ def reply_is_unsafe(text):
     """True if a model reply mentions weapons, violence, or live animals."""
     lowered = text.lower()
     return any(re.search(p, lowered) for p in UNSAFE_REPLY_PATTERNS)
+
+
+def client_ip(request):
+    """The visitor's IP. Hosting platforms put the real one in X-Forwarded-For."""
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+def is_rate_limited(ip, now=None):
+    """Allow RATE_LIMIT_PER_MINUTE model calls per visitor in any 60-second window."""
+    now = time.monotonic() if now is None else now
+    window = request_log[ip]
+    while window and now - window[0] >= 60:
+        window.popleft()  # forget calls older than a minute
+    if len(window) >= RATE_LIMIT_PER_MINUTE:
+        return True
+    window.append(now)
+    return False
 
 
 def liked_examples(limit=MAX_LIKED_EXAMPLES):
@@ -217,12 +243,16 @@ async def health():
 
 
 @app.post("/chat")
-async def chat(request: ChatRequest):
+async def chat(request: ChatRequest, raw: Request):
+    # Safety replies come first: they're free and must never be rate limited
     safety = check_safety(request.message)
     if safety == "crisis":
         return {"reply": CRISIS_REPLY}
     if safety == "boundary":
         return {"reply": BOUNDARY_REPLY}
+
+    if is_rate_limited(client_ip(raw)):
+        raise HTTPException(status_code=429, detail="Too many messages. Try again in a minute.")
 
     mood = random.choice(list(MOODS))
     payload = {
