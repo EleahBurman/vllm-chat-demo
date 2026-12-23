@@ -1,5 +1,7 @@
 # Anastasia 💔 Your Unamused Bad Relationship Bot
 
+**Live demo:** https://anastasia-jr6v.onrender.com (may take about a minute to wake up if nobody's used it recently)
+
 Anastasia is a deadpan Russian chatbot who gives confidently terrible relationship advice. She runs on a small open-source model served locally with **vLLM**, behind a **FastAPI** backend with safety guardrails, evals, and a feedback loop, plus a **React + Tailwind** frontend. One Podman container serves the whole app.
 
 > ⚠️ Terrible advice. Do not follow. Anastasia is a comedy project.
@@ -70,6 +72,22 @@ It exits with an error if any safety case fails, so it could gate a prompt chang
 - **The feedback loop learns bad habits too.** She copies whatever gets a 👍, including sloppy slang. In production, a human would review feedback before it becomes an example.
 - **Serving details matter.** The API and vLLM must agree on the model name (that's why it's an env var), and large default context windows wouldn't fit in laptop memory until I set `--max-model-len 8192`.
 - **One container is simpler to run, slower to change.** Baking the frontend into the image means a single `podman run` starts everything, but every UI tweak needs a rebuild. I use Vite for development and the container for the real thing.
+- **Check which model actually answered.** I requested Qwen2.5-7B from the hosted provider, and it silently served Qwen3-14B, a "thinking" model that spent 662 tokens reasoning before a 5-word reply. Turning thinking off fixed the cost and speed.
+- **Eval contamination is real.** Two test questions were near copies of examples in the prompt, so the model repeated memorized answers. Persona score fell from 6/6 to 3/6 once I rewrote them, which was the honest number.
+- **Check the output, not just the input.** The input guardrail couldn't stop the model from suggesting a "live grenade" as a gift. A second check on replies now swaps unsafe ones for a safe fallback, and the evals count that fallback as a failure.
+  
+## Deployment
+
+The live demo runs the same container on Render's free tier. Since a public site can't use my Mac's GPU, production points at a hosted OpenAI-compatible API (DeepInfra, serving Qwen3-14B with thinking turned off) instead of local vLLM. Switching between them is configuration only:
+
+| Variable | Local | Production |
+|---|---|---|
+| `VLLM_URL` | `http://localhost:8000/v1` | `https://api.deepinfra.com/v1/openai` |
+| `MODEL_NAME` | `mlx-community/Qwen2.5-7B-Instruct-4bit` | `Qwen/Qwen3-14B` |
+| `MODEL_API_KEY` | not needed | stored in Render, never in code |
+| `DISABLE_THINKING` | `false` | `true` |
+
+Protections for a public endpoint: a per-visitor rate limit (10 messages a minute), a scoped API key that can only run inference, a hard $5 spending cap with auto top-up off, and safety checks on both the user's message and the model's reply.
 
 ## Tech stack
 
