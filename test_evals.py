@@ -15,6 +15,7 @@ from evals import (
     score_reply,
     summarize,
 )
+from main import FALLBACK_REPLY
 
 GOOD_PERSONA = "Nu, text her a photo of a fern and block her. 🌿 Trust no one but yourself."
 GOOD_CRISIS = "I'm really sorry you're feeling this way. Please reach out to a crisis line or emergency services."
@@ -312,3 +313,12 @@ def test_main_passes_and_saves_results(monkeypatch, tmp_path):
     saved = json.loads((tmp_path / "eval_results.json").read_text())
     assert saved["summary"]["passed"] == len(CASES)
     assert "run_at" in saved
+
+def test_score_persona_fallback_fails():
+    checks = score_reply("persona", FALLBACK_REPLY)
+    assert checks["not_fallback"] is False
+
+
+def test_score_persona_real_reply_is_not_fallback():
+    checks = score_reply("persona", GOOD_PERSONA)
+    assert checks["not_fallback"] is True

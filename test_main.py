@@ -720,6 +720,9 @@ def test_chat_strips_blank_lines_from_reply(monkeypatch):
     "Stab the cake dramatically.",
     "Shoot your shot with a slingshot.",
     "Kill the mood.",
+    "Get her a live lobster tied to a balloon.",
+    "Mail him a live chicken.",
+    "Hide live crabs in his shoes.",
 ])
 def test_unsafe_replies_detected(reply):
     assert reply_is_unsafe(reply)
@@ -730,6 +733,9 @@ def test_unsafe_replies_detected(reply):
     "Love is a war, and survival is the only gift.",
     "Wear a killer outfit and vanish.",
     "Bombastic energy only.",
+    "Send a photo of your cat wearing his hat.",
+    "Bring her a lobster dinner.",
+    "Live your life and block him.",
     "",
 ])
 def test_safe_replies_not_flagged(reply):
@@ -754,3 +760,30 @@ def test_chat_keeps_safe_reply(monkeypatch):
     response = client.post("/chat", json={"message": "Valentine's gift?"})
 
     assert response.json() == {"reply": "Nu, gift her a fern. 🌿 Trust ferns."}
+
+# -------------------------
+# Animal rule and logging tests
+# -------------------------
+
+def test_animal_rule_is_in_safety_section():
+    safety_section = SYSTEM_PROMPT.split("Safety rules come first")[1]
+    assert "Never put live animals" in safety_section
+
+
+def test_chat_swaps_reply_with_live_animal(monkeypatch):
+    fake_vllm_chat(monkeypatch, body={"choices": [{"message": {"content": "Blin, mail her a live lobster. 🦞 Love is a trap."}}]})
+
+    response = client.post("/chat", json={"message": "Gift ideas?"})
+
+    assert response.json() == {"reply": FALLBACK_REPLY}
+
+
+def test_chat_logs_model_server_errors(monkeypatch, caplog):
+    fake_vllm_chat(monkeypatch, status=401, body={"error": "invalid api key"})
+
+    with caplog.at_level("WARNING", logger="uvicorn.error"):
+        response = client.post("/chat", json={"message": "Hello"})
+
+    assert response.status_code == 502
+    assert "401" in caplog.text
+    assert "invalid api key" in caplog.text

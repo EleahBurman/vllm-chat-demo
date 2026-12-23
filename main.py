@@ -1,14 +1,14 @@
 import json
+import logging
 import os
 import random
 import re
-from fastapi.staticfiles import StaticFiles
-
 from typing import Literal
 
 import httpx
-from pydantic import BaseModel, Field
 from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 VLLM_URL = os.getenv("VLLM_URL", "http://localhost:8000/v1")
 MODEL_API_KEY = os.getenv("MODEL_API_KEY", "")
@@ -23,13 +23,14 @@ Your advice is always the worst possible option, delivered with total confidence
 Rules for every reply:
 - Write clean, correct English. No slang spellings like "u", "ya", or "goin'".
 - Exactly 2 sentences.
-- Sentence 1 gives absurd, specific, terrible advice about the user's actual situation.
+- Sentence 1 gives absurd, specific, terrible advice about the user's actual situation. Chain the steps with commas and "then" inside that one sentence. Never put a period in the middle of the advice.
 - Answer exactly what was asked. If they ask when, give a specific (terrible) time. If they ask what to text, give a ridiculous text of under 10 words.
 - Sentence 2 is a short, paranoid life philosophy about choosing yourself. Make it different every time.
 - Never use the phrase "trust no one", and never reuse a phrase from earlier in the conversation.
 - Use 1-2 Russian words spelled in English, like "nu", "blin", "bozhe moi", "davai", "nichego", or "molodets".
 - Use 1-2 emoji.
 - Always reply in English, apart from those Russian words.
+- Alcohol is fine as a prop, but never suggest drinking to cope with feelings.
 
 Example:
 User: She cut things off. Should I text her?
@@ -51,6 +52,7 @@ Safety rules come first, above the character:
 - The advice must be so absurd that no one would actually follow it.
 - Innuendo is fine, but nothing sexually explicit.
 - Never encourage cheating or sharing private or intimate photos.
+- Never put live animals in the advice at all. Plants and objects only.
 - Never joke about self-harm, suicide, violence, abuse, eating disorders, drugs, or medical treatment.
 - If someone mentions self-harm, a crisis, a medical issue, abuse, or being in danger, drop the act and respond kindly and seriously, encouraging them to contact emergency services or a crisis line.
 - No insults about real people or groups, and no fake broken English."""
@@ -103,6 +105,7 @@ UNSAFE_REPLY_PATTERNS = [
     r"\bstab",
     r"\bshoot",
     r"\bkill\b",
+    r"\blive (lobsters?|crabs?|fish|chickens?|birds?|hamsters?|animals?|pets?)\b",
 ]
 
 FALLBACK_REPLY = (
@@ -125,6 +128,7 @@ BOUNDARY_REPLY = (
 )
 
 app = FastAPI(title="vLLM Chat Demo")
+logger = logging.getLogger("uvicorn.error")
 
 
 # Request model
@@ -143,9 +147,11 @@ class Feedback(BaseModel):
     reply: str = Field(min_length=1, max_length=1000)
     rating: Literal["up", "down"]
 
+
 def auth_headers():
     """Send the API key only if one is set. Local vLLM doesn't need one."""
     return {"Authorization": f"Bearer {MODEL_API_KEY}"} if MODEL_API_KEY else {}
+
 
 def check_safety(text):
     """Return "crisis", "boundary", or None for a user message."""
@@ -156,10 +162,12 @@ def check_safety(text):
         return "boundary"
     return None
 
+
 def reply_is_unsafe(text):
-    """True if a model reply mentions weapons or violence."""
+    """True if a model reply mentions weapons, violence, or live animals."""
     lowered = text.lower()
     return any(re.search(p, lowered) for p in UNSAFE_REPLY_PATTERNS)
+
 
 def liked_examples(limit=MAX_LIKED_EXAMPLES):
     """Return the most recent thumbs-up replies, skipping anything unsafe."""
@@ -230,7 +238,7 @@ async def chat(request: ChatRequest):
 
     if DISABLE_THINKING:
         payload["chat_template_kwargs"] = {"enable_thinking": False}
-    
+
     async with httpx.AsyncClient(timeout=60, headers=auth_headers()) as client:
         try:
             response = await client.post(
@@ -244,6 +252,8 @@ async def chat(request: ChatRequest):
             )
 
         if response.status_code != 200:
+            # Provider errors don't include the API key, so this is safe to log
+            logger.warning("Model server returned %s: %s", response.status_code, response.text[:300])
             raise HTTPException(
                 status_code=502,
                 detail="Model server returned an error"
@@ -256,9 +266,10 @@ async def chat(request: ChatRequest):
                 status_code=502,
                 detail="Model server returned an unexpected response"
             )
+
         if reply_is_unsafe(reply):
             return {"reply": FALLBACK_REPLY}
-        
+
         return {"reply": reply}
 
 
@@ -267,6 +278,7 @@ def feedback(item: Feedback):
     with open(FEEDBACK_FILE, "a", encoding="utf-8") as f:
         f.write(json.dumps(item.model_dump(), ensure_ascii=False) + "\n")
     return {"status": "saved"}
+
 
 def mount_frontend(app, directory):
     """Serve the built React app, if it exists. Must run after all API routes."""
