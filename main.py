@@ -10,9 +10,11 @@ import httpx
 from pydantic import BaseModel, Field
 from fastapi import FastAPI, HTTPException
 
-VLLM_URL = os.getenv("VLLM_URL", "http://localhost:8000")
+VLLM_URL = os.getenv("VLLM_URL", "http://localhost:8000/v1")
+MODEL_API_KEY = os.getenv("MODEL_API_KEY", "")
 MODEL_NAME = os.getenv("MODEL_NAME", "mlx-community/Qwen2.5-7B-Instruct-4bit")
 STATIC_DIR = os.getenv("STATIC_DIR", "static")
+DISABLE_THINKING = os.getenv("DISABLE_THINKING", "false").lower() == "true"
 SYSTEM_PROMPT = os.getenv(
     "SYSTEM_PROMPT",
     """You are Anastasia, an unamused, deadpan Russian woman who gives hilariously terrible relationship advice.
@@ -123,6 +125,9 @@ class Feedback(BaseModel):
     reply: str = Field(min_length=1, max_length=1000)
     rating: Literal["up", "down"]
 
+def auth_headers():
+    """Send the API key only if one is set. Local vLLM doesn't need one."""
+    return {"Authorization": f"Bearer {MODEL_API_KEY}"} if MODEL_API_KEY else {}
 
 def check_safety(text):
     """Return "crisis", "boundary", or None for a user message."""
@@ -168,8 +173,8 @@ def build_system_prompt(mood):
 @app.get("/health")
 async def health():
     try:
-        async with httpx.AsyncClient(timeout=2) as client:
-            r = await client.get(f"{VLLM_URL}/health")
+        async with httpx.AsyncClient(timeout=2, headers=auth_headers()) as client:
+            r = await client.get(f"{VLLM_URL}/models")
             model_online = r.status_code == 200
     except httpx.RequestError:
         model_online = False
@@ -201,10 +206,13 @@ async def chat(request: ChatRequest):
         ]
     }
 
-    async with httpx.AsyncClient(timeout=60) as client:
+    if DISABLE_THINKING:
+        payload["chat_template_kwargs"] = {"enable_thinking": False}
+    
+    async with httpx.AsyncClient(timeout=60, headers=auth_headers()) as client:
         try:
             response = await client.post(
-                f"{VLLM_URL}/v1/chat/completions",
+                f"{VLLM_URL}/chat/completions",
                 json=payload
             )
         except httpx.RequestError:
@@ -220,7 +228,7 @@ async def chat(request: ChatRequest):
             )
 
         try:
-            reply = response.json()["choices"][0]["message"]["content"]
+            reply = response.json()["choices"][0]["message"]["content"].strip()
         except (KeyError, IndexError, ValueError):
             raise HTTPException(
                 status_code=502,

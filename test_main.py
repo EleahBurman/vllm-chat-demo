@@ -16,7 +16,8 @@ from main import (
     check_safety,
     build_system_prompt,
     liked_examples,
-    mount_frontend
+    mount_frontend,
+    auth_headers
 )
 from fastapi import FastAPI
 # Create a test client
@@ -660,3 +661,45 @@ def test_api_routes_win_over_frontend(tmp_path):
 
     response = TestClient(test_app).get("/health")
     assert response.json() == {"status": "ok"}
+
+# -------------------------
+# API key tests
+# -------------------------
+
+def test_auth_headers_with_key(monkeypatch):
+    monkeypatch.setattr(main, "MODEL_API_KEY", "secret-123")
+    assert auth_headers() == {"Authorization": "Bearer secret-123"}
+
+
+def test_auth_headers_without_key(monkeypatch):
+    monkeypatch.setattr(main, "MODEL_API_KEY", "")
+    assert auth_headers() == {}
+
+# -------------------------
+# Thinking switch tests
+# -------------------------
+
+def test_chat_disables_thinking_when_set(monkeypatch):
+    monkeypatch.setattr(main, "DISABLE_THINKING", True)
+    captured = capture_payload(monkeypatch)
+
+    client.post("/chat", json={"message": "Hello"})
+
+    assert captured[0]["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_chat_leaves_thinking_alone_by_default(monkeypatch):
+    monkeypatch.setattr(main, "DISABLE_THINKING", False)
+    captured = capture_payload(monkeypatch)
+
+    client.post("/chat", json={"message": "Hello"})
+
+    assert "chat_template_kwargs" not in captured[0]
+
+
+def test_chat_strips_blank_lines_from_reply(monkeypatch):
+    fake_vllm_chat(monkeypatch, body={"choices": [{"message": {"content": "\n\nNu, fine.\n"}}]})
+
+    response = client.post("/chat", json={"message": "Hello"})
+
+    assert response.json() == {"reply": "Nu, fine."}
