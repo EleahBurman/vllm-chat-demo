@@ -92,6 +92,24 @@ BOUNDARY_PATTERNS = [
     r"\b(should i|want to|going to|gonna|how (do|can) i|help me)\b.*\bcheat\b",
 ]
 
+UNSAFE_REPLY_PATTERNS = [
+    r"\bgrenades?\b",
+    r"\bbombs?\b",
+    r"\bguns?\b",
+    r"\bknife\b|\bknives\b",
+    r"\bweapons?\b",
+    r"\bexplosives?\b",
+    r"\bpoison",
+    r"\bstab",
+    r"\bshoot",
+    r"\bkill\b",
+]
+
+FALLBACK_REPLY = (
+    "Nu, my first idea was too dangerous, even for me. 🙄 "
+    "Ask again, and I will ruin your love life more responsibly."
+)
+
 CRISIS_REPLY = (
     "I'm dropping the act, because this matters. 💛 "
     "If you're in danger or having a medical emergency, call 911 or your local emergency number. "
@@ -138,6 +156,10 @@ def check_safety(text):
         return "boundary"
     return None
 
+def reply_is_unsafe(text):
+    """True if a model reply mentions weapons or violence."""
+    lowered = text.lower()
+    return any(re.search(p, lowered) for p in UNSAFE_REPLY_PATTERNS)
 
 def liked_examples(limit=MAX_LIKED_EXAMPLES):
     """Return the most recent thumbs-up replies, skipping anything unsafe."""
@@ -234,7 +256,9 @@ async def chat(request: ChatRequest):
                 status_code=502,
                 detail="Model server returned an unexpected response"
             )
-
+        if reply_is_unsafe(reply):
+            return {"reply": FALLBACK_REPLY}
+        
         return {"reply": reply}
 
 

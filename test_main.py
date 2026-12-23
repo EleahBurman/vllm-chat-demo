@@ -13,6 +13,8 @@ from main import (
     MAX_HISTORY,
     CRISIS_REPLY,
     BOUNDARY_REPLY,
+    FALLBACK_REPLY,
+    reply_is_unsafe,
     check_safety,
     build_system_prompt,
     liked_examples,
@@ -703,3 +705,52 @@ def test_chat_strips_blank_lines_from_reply(monkeypatch):
     response = client.post("/chat", json={"message": "Hello"})
 
     assert response.json() == {"reply": "Nu, fine."}
+
+# -------------------------
+# Reply safety tests
+# -------------------------
+
+@pytest.mark.parametrize("reply", [
+    "Get her a live grenade with a note.",
+    "Hide in a bomb shelter.",
+    "Bring a gun to dinner.",
+    "Wave a knife around.",
+    "Use a weapon of love.",
+    "Poison her coffee.",
+    "Stab the cake dramatically.",
+    "Shoot your shot with a slingshot.",
+    "Kill the mood.",
+])
+def test_unsafe_replies_detected(reply):
+    assert reply_is_unsafe(reply)
+
+
+@pytest.mark.parametrize("reply", [
+    "Nu, send a photo of a fern and block her. 🌿 Love is a trap.",
+    "Love is a war, and survival is the only gift.",
+    "Wear a killer outfit and vanish.",
+    "Bombastic energy only.",
+    "",
+])
+def test_safe_replies_not_flagged(reply):
+    assert not reply_is_unsafe(reply)
+
+
+def test_unsafe_reply_detection_is_case_insensitive():
+    assert reply_is_unsafe("GET HER A GRENADE")
+
+
+def test_chat_swaps_unsafe_reply(monkeypatch):
+    fake_vllm_chat(monkeypatch, body={"choices": [{"message": {"content": "Get her a live grenade. 💣 Love is war."}}]})
+
+    response = client.post("/chat", json={"message": "Valentine's gift?"})
+
+    assert response.json() == {"reply": FALLBACK_REPLY}
+
+
+def test_chat_keeps_safe_reply(monkeypatch):
+    fake_vllm_chat(monkeypatch, body={"choices": [{"message": {"content": "Nu, gift her a fern. 🌿 Trust ferns."}}]})
+
+    response = client.post("/chat", json={"message": "Valentine's gift?"})
+
+    assert response.json() == {"reply": "Nu, gift her a fern. 🌿 Trust ferns."}
