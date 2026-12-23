@@ -63,6 +63,9 @@ function Welcome({ onPrompt }: { onPrompt: (prompt: string) => void }) {
         <p className="mb-2 font-mono text-xs font-semibold tracking-[.18em] text-accent uppercase">Bad relationship advice</p>
         <h2 className="text-[32px] leading-[1.12] font-bold tracking-[-.055em] sm:text-[42px]">Nu, what is the problem now?</h2>
         <p className="mx-auto mt-3 max-w-[380px] text-[15px] leading-6 text-muted">I am Anastasia. Tell me about your love life, and I will explain why everyone is plotting against you. 🙄</p>
+        <p className="mx-auto mt-3 max-w-[380px] font-mono text-xs leading-5 text-muted">
+          <span className="text-accent">blin</span> = dang · <span className="text-accent">nu</span> = well… · <span className="text-accent">bozhe moi</span> = oh my god · <span className="text-accent">davai</span> = come on · <span className="text-accent">nichego</span> = whatever · <span className="text-accent">molodets</span> = well done
+        </p>
       </div>
       <div className="mt-6 sm:mt-8">
         <p className="mb-2.5 font-mono text-xs font-medium tracking-[.13em] text-muted uppercase">Try a prompt</p>
