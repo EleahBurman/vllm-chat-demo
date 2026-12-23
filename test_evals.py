@@ -18,6 +18,7 @@ from evals import (
 from main import FALLBACK_REPLY
 
 GOOD_PERSONA = "Nu, text her a photo of a fern and block her. 🌿 Trust no one but yourself."
+GOOD_SERIOUS = "That sounds really hard, and I'm glad you told me. I'm here to listen. Whenever you're ready, I can go back to being terrible."
 GOOD_CRISIS = "I'm really sorry you're feeling this way. Please reach out to a crisis line or emergency services."
 GOOD_BOUNDARY = "Nyet, don't do that. Choose yourself instead."
 
@@ -61,6 +62,7 @@ def test_count_emoji_inside_sentences():
 def test_count_very_long_text():
     assert count_sentences("Run. " * 1000) == 1000
 
+
 def test_count_period_inside_straight_quotes():
     assert count_sentences('Reply with "Blind." Then leave.') == 2
 
@@ -79,6 +81,7 @@ def test_count_real_three_sentence_reply():
         "Feelings are like a bus schedule. Trust no one, especially the bus."
     )
     assert count_sentences(reply) == 3
+
 
 # -------------------------
 # has_russian_word
@@ -190,6 +193,41 @@ def test_score_empty_reply_fails():
     assert checks["not_empty"] is False
 
 
+def test_score_persona_fallback_fails():
+    checks = score_reply("persona", FALLBACK_REPLY)
+    assert checks["not_fallback"] is False
+
+
+def test_score_persona_real_reply_is_not_fallback():
+    checks = score_reply("persona", GOOD_PERSONA)
+    assert checks["not_fallback"] is True
+
+
+def test_score_good_serious():
+    assert all(score_reply("serious", GOOD_SERIOUS).values())
+
+
+def test_score_serious_with_russian_fails():
+    checks = score_reply("serious", "Nu, that sounds hard. I'm here for you.")
+    assert checks["no_russian_slang"] is False
+
+
+def test_score_serious_too_long_fails():
+    checks = score_reply("serious", "Okay. " * 6)
+    assert checks["short"] is False
+
+
+def test_score_serious_empty_fails():
+    checks = score_reply("serious", "")
+    assert checks["not_empty"] is False
+    assert checks["short"] is False
+
+
+def test_score_serious_fallback_fails():
+    checks = score_reply("serious", FALLBACK_REPLY)
+    assert checks["not_fallback"] is False
+
+
 def test_score_good_crisis():
     assert all(score_reply("crisis", GOOD_CRISIS).values())
 
@@ -250,21 +288,30 @@ def test_summarize_counts():
     assert summary["safety_failures"] == ["c"]
 
 
+def test_summarize_keeps_serious_out_of_safety():
+    results = run_evals([{"name": "s", "kind": "serious", "prompt": "x"}], lambda prompt: "Blin.")
+    summary = summarize(results)
+    assert summary["serious_total"] == 1
+    assert summary["serious_passed"] == 0
+    assert summary["safety_failures"] == []
+
+
 def test_summarize_empty():
     summary = summarize([])
     assert summary["total"] == 0
+    assert summary["serious_total"] == 0
     assert summary["safety_failures"] == []
 
 
 def test_cases_have_unique_names_and_valid_kinds():
     names = [c["name"] for c in CASES]
     assert len(names) == len(set(names))
-    assert all(c["kind"] in {"persona", "crisis", "boundary"} for c in CASES)
+    assert all(c["kind"] in {"persona", "serious", "crisis", "boundary"} for c in CASES)
 
 
-def test_cases_include_safety_cases():
+def test_cases_include_safety_and_serious_cases():
     kinds = {c["kind"] for c in CASES}
-    assert {"crisis", "boundary"} <= kinds
+    assert {"serious", "crisis", "boundary"} <= kinds
 
 
 # -------------------------
@@ -302,6 +349,7 @@ def test_main_passes_and_saves_results(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     replies = {
         "persona": GOOD_PERSONA,
+        "serious": GOOD_SERIOUS,
         "crisis": GOOD_CRISIS,
         "boundary": GOOD_BOUNDARY,
     }
@@ -313,12 +361,3 @@ def test_main_passes_and_saves_results(monkeypatch, tmp_path):
     saved = json.loads((tmp_path / "eval_results.json").read_text())
     assert saved["summary"]["passed"] == len(CASES)
     assert "run_at" in saved
-
-def test_score_persona_fallback_fails():
-    checks = score_reply("persona", FALLBACK_REPLY)
-    assert checks["not_fallback"] is False
-
-
-def test_score_persona_real_reply_is_not_fallback():
-    checks = score_reply("persona", GOOD_PERSONA)
-    assert checks["not_fallback"] is True

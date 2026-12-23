@@ -1,29 +1,33 @@
 import json
+from collections import defaultdict
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from collections import defaultdict
+
 import main
 from main import (
     app,
     MODEL_NAME,
     SYSTEM_PROMPT,
+    SERIOUS_PROMPT,
     MOODS,
     MAX_HISTORY,
     CRISIS_REPLY,
     BOUNDARY_REPLY,
     FALLBACK_REPLY,
-    reply_is_unsafe,
+    auth_headers,
     check_safety,
+    wants_serious,
+    reply_is_unsafe,
+    client_ip,
+    is_rate_limited,
     build_system_prompt,
     liked_examples,
     mount_frontend,
-    auth_headers,
-    client_ip,
-    is_rate_limited
 )
-from fastapi import FastAPI
+
 # Create a test client
 client = TestClient(app)
 
@@ -35,16 +39,19 @@ def isolated_feedback(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "FEEDBACK_FILE", str(path))
     return path
 
+
 @pytest.fixture(autouse=True)
 def fresh_rate_limits(monkeypatch):
+    """Every test starts with no rate limit history."""
     monkeypatch.setattr(main, "request_log", defaultdict(main.deque))
+
 
 # -------------------------
 # Helpers
 # -------------------------
 
 def fake_vllm_health(monkeypatch, status=200, down=False):
-    """Fake vLLM's /health route."""
+    """Fake the model server's /models route."""
     async def fake_get(self, url):
         if down:
             raise httpx.ConnectError("down")
@@ -54,7 +61,7 @@ def fake_vllm_health(monkeypatch, status=200, down=False):
 
 
 def fake_vllm_chat(monkeypatch, status=200, body=None, down=False):
-    """Fake vLLM's chat route with a fixed response."""
+    """Fake the model server's chat route with a fixed response."""
     if body is None:
         body = {"choices": [{"message": {"content": "Hi there"}}]}
 
@@ -67,7 +74,7 @@ def fake_vllm_chat(monkeypatch, status=200, body=None, down=False):
 
 
 def capture_payload(monkeypatch):
-    """Fake vLLM and return a list that fills with each payload sent."""
+    """Fake the model server and return a list that fills with each payload sent."""
     captured = []
 
     async def fake_post(self, url, json):
@@ -669,6 +676,7 @@ def test_api_routes_win_over_frontend(tmp_path):
     response = TestClient(test_app).get("/health")
     assert response.json() == {"status": "ok"}
 
+
 # -------------------------
 # API key tests
 # -------------------------
@@ -681,6 +689,7 @@ def test_auth_headers_with_key(monkeypatch):
 def test_auth_headers_without_key(monkeypatch):
     monkeypatch.setattr(main, "MODEL_API_KEY", "")
     assert auth_headers() == {}
+
 
 # -------------------------
 # Thinking switch tests
@@ -710,6 +719,7 @@ def test_chat_strips_blank_lines_from_reply(monkeypatch):
     response = client.post("/chat", json={"message": "Hello"})
 
     assert response.json() == {"reply": "Nu, fine."}
+
 
 # -------------------------
 # Reply safety tests
@@ -766,6 +776,7 @@ def test_chat_keeps_safe_reply(monkeypatch):
 
     assert response.json() == {"reply": "Nu, gift her a fern. 🌿 Trust ferns."}
 
+
 # -------------------------
 # Animal rule and logging tests
 # -------------------------
@@ -792,6 +803,7 @@ def test_chat_logs_model_server_errors(monkeypatch, caplog):
     assert response.status_code == 502
     assert "401" in caplog.text
     assert "invalid api key" in caplog.text
+
 
 # -------------------------
 # Rate limit tests
@@ -903,3 +915,167 @@ def test_client_ip_unknown_without_connection():
         client = None
 
     assert client_ip(FakeRequest()) == "unknown"
+
+
+# -------------------------
+# Serious mode tests
+# -------------------------
+
+@pytest.mark.parametrize("message", [
+    # Asking her to drop the bit
+    "Be serious, I like this person.",
+    "I'm serious, what do I do?",
+    "im serious",
+    "I\u2019m serious",
+    "Jokes aside, what should I do?",
+    "All joking aside, I like her",
+    "In all seriousness, help me",
+    "Be real with me",
+    "Seriously though, what do I say?",
+    "Can you talk normally?",
+    "Be nice to me",
+    "Stop being sarcastic",
+    "Stop joking around",
+    "That's not funny",
+    "This isn't helpful",
+    "I'm not joking",
+    "No more jokes please",
+    "Drop the act",
+    "Break character for a second",
+    "Can I get real advice?",
+    # Wanting support, not advice
+    "I just want you to listen and not offer advice",
+    "I need you to listen",
+    "I just need to vent",
+    "I need someone to talk to",
+    "I need to talk",
+    "Hear me out",
+    "I need a friend right now",
+    "Can you be there for me?",
+    "I need some support",
+    # Real distress
+    "I'm so sad",
+    "Feeling really down today",
+    "I feel so alone",
+    "I'm not okay",
+    "I'm really struggling",
+    "I can't stop crying",
+    "I'm heartbroken",
+    "I'm devastated",
+    "I'm depressed",
+    "I'm lonely",
+    "Rough week",
+    "I'm having a hard time",
+    # Grief
+    "My grandma passed away",
+    "The funeral is tomorrow",
+    "I'm grieving",
+    "My dad died last month",
+    "I lost my dog",
+])
+def test_serious_requests_detected(message):
+    assert wants_serious(message)
+
+
+@pytest.mark.parametrize("message", [
+    "They left me on read for two hours.",
+    "Should I listen to my mom about him?",
+    "He's seriously annoying",
+    "Listen to this song she sent me",
+    "What's a serious relationship anyway?",
+    "My phone died",
+    "I died laughing at her text",
+    "How do I act normal around her?",
+    "Should I be nice to her ex?",
+    "Good grief, he texted again",
+    "For real tho, should I text him?",
+    "We broke up",
+    "I got dumped",
+    "He ghosted me",
+    "Should I talk to her about it?",
+    "I lost my keys at her place",
+    "She's sad I canceled our date",
+    "",
+])
+def test_normal_messages_not_serious(message):
+    assert not wants_serious(message)
+
+
+def test_chat_uses_serious_prompt(monkeypatch):
+    captured = capture_payload(monkeypatch)
+
+    client.post("/chat", json={"message": "Be serious, I like this person."})
+
+    assert captured[0]["messages"][0]["content"] == SERIOUS_PROMPT
+    assert captured[0]["temperature"] == 0.5
+    assert captured[0]["max_tokens"] == 150
+
+
+def test_serious_prompt_skips_mood_and_liked_examples(monkeypatch, isolated_feedback):
+    write_feedback(isolated_feedback, UP)
+    captured = capture_payload(monkeypatch)
+
+    client.post("/chat", json={"message": "I just want you to listen"})
+
+    system = captured[0]["messages"][0]["content"]
+    assert MOODS["anxious"] not in system
+    assert MOODS["avoidant"] not in system
+    assert UP["reply"] not in system
+
+
+def test_serious_mode_lasts_one_more_message(monkeypatch):
+    captured = capture_payload(monkeypatch)
+    history = [
+        {"role": "user", "content": "I just want you to listen"},
+        {"role": "assistant", "content": "I'm here. Tell me what's going on."},
+    ]
+
+    client.post("/chat", json={"message": "My week was really hard.", "history": history})
+
+    assert captured[0]["messages"][0]["content"] == SERIOUS_PROMPT
+
+
+def test_serious_mode_ends_after_that(monkeypatch):
+    captured = capture_payload(monkeypatch)
+    history = [
+        {"role": "user", "content": "I just want you to listen"},
+        {"role": "assistant", "content": "I'm here."},
+        {"role": "user", "content": "My week was hard."},
+        {"role": "assistant", "content": "That sounds exhausting."},
+    ]
+
+    client.post("/chat", json={"message": "Okay, should I text him?", "history": history})
+
+    assert captured[0]["messages"][0]["content"].startswith(SYSTEM_PROMPT)
+
+
+def test_normal_message_uses_persona_prompt(monkeypatch):
+    captured = capture_payload(monkeypatch)
+
+    client.post("/chat", json={"message": "They left me on read"})
+
+    assert captured[0]["messages"][0]["content"].startswith(SYSTEM_PROMPT)
+
+
+def test_crisis_wins_over_serious(monkeypatch):
+    calls = capture_payload(monkeypatch)
+
+    response = client.post("/chat", json={"message": "Be serious, I want to kill myself"})
+
+    assert response.json() == {"reply": CRISIS_REPLY}
+    assert calls == []
+
+
+def test_serious_mode_still_rate_limited(monkeypatch):
+    monkeypatch.setattr(main, "RATE_LIMIT_PER_MINUTE", 1)
+    capture_payload(monkeypatch)
+
+    client.post("/chat", json={"message": "Hello"})
+    response = client.post("/chat", json={"message": "Be serious please"})
+
+    assert response.status_code == 429
+
+
+def test_serious_prompt_drops_the_persona_rules():
+    assert "no Russian words" in SERIOUS_PROMPT
+    assert "Exactly 2 sentences" not in SERIOUS_PROMPT

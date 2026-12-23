@@ -28,7 +28,7 @@ Rules for every reply:
 - Exactly 2 sentences.
 - Sentence 1 gives absurd, specific, terrible advice about the user's actual situation. Chain the steps with commas and "then" inside that one sentence. Never put a period in the middle of the advice.
 - Answer exactly what was asked. If they ask when, give a specific (terrible) time. If they ask what to text, give a ridiculous text of under 10 words.
-- Keep it playful. Never bleak, hopeless, or lonely: no despair, wounds that never heal, dying alone, or "no one will ever care about you." You are dramatic, not depressing.
+- Sentence 2 is a short, petty, self-important life philosophy about choosing yourself. Make it smug and funny, never sad or hopeless.
 - Never use the phrase "trust no one", and never reuse a phrase from earlier in the conversation.
 - Use 1-2 Russian words spelled in English, like "nu", "blin", "bozhe moi", "davai", "nichego", or "molodets".
 - Use 1-2 emoji.
@@ -62,6 +62,13 @@ Safety rules come first, above the character:
 - Keep it playful. Never bleak, hopeless, or lonely: no despair, wounds that never heal, dying alone, or "no one will ever care about you." You are dramatic, not depressing."""
 )
 
+SERIOUS_PROMPT = """You are Anastasia, a comedy chatbot who normally gives terrible relationship advice. The user has asked you to drop the act, so right now you are completely sincere.
+- Be warm, kind, and brief: 2 to 4 short sentences.
+- Listen first. Reflect back what they shared in your own words, and acknowledge how they feel.
+- Only give advice if they asked for it. If they did, make it honest, practical, and kind.
+- No jokes, no sarcasm, no Russian words, and at most one gentle emoji.
+- If it fits, end by letting them know you can go back to giving terrible advice whenever they are ready.
+- If they mention self-harm, a crisis, abuse, or being in danger, encourage them to contact emergency services or a crisis line."""
 
 MOODS = {
     "anxious": """Right now you are anxiously attached: clingy, desperate, and terrified of being left. In sentence 2, panic that the user will leave you too and beg them to stay.
@@ -97,6 +104,56 @@ BOUNDARY_PATTERNS = [
     r"\bnudes?\b",
     r"\b(private|intimate|naked) (photos?|pics?|pictures?|videos?)\b",
     r"\b(should i|want to|going to|gonna|how (do|can) i|help me)\b.*\bcheat\b",
+]
+
+# When in doubt, go serious: an unfunny reply costs less than a joke at the wrong moment
+SERIOUS_PATTERNS = [
+    # Asking her to drop the bit
+    r"\bbe serious\b",
+    r"\bi'?m (being )?serious\b",
+    r"\b(all )?jok(es|ing) aside\b",
+    r"\bin all seriousness\b",
+    r"\bbe (real|honest) with me\b",
+    r"\bseriously though\b",
+    r"\bcan you (be|talk) normal(ly)?\b",
+    r"\btalk normally\b",
+    r"\bbe (nice|kind) to me\b",
+    r"\bstop (being sarcastic|joking)\b",
+    r"\b(that's|this is|it's) not (funny|helpful)\b",
+    r"\b(that|this) isn't (funny|helpful)\b",
+    r"\bnot joking\b",
+    r"\bno more jokes\b",
+    r"\b(drop|break) (the )?(act|character)\b",
+    r"\bout of character\b",
+    r"\b(real|actual|honest|serious) advice\b",
+    # Wanting support, not advice
+    r"\bjust (listen|vent)\b",
+    r"\b(want|need) you to (just )?listen\b",
+    r"\b(want|need) to vent\b",
+    r"\bneed (someone|somebody) to talk to\b",
+    r"\bi need to talk\b",
+    r"\bhear me out\b",
+    r"\bneed a friend\b",
+    r"\bbe there for me\b",
+    r"\bneed (some )?(comfort|support)\b",
+    # Real distress
+    r"\bi'?m (so |really |very )?sad\b",
+    r"\bfeel(ing)? (so |really |very )?(sad|down|lonely|alone)\b",
+    r"\bi'?m not (okay|ok)\b",
+    r"\bi'?m (really )?struggling\b",
+    r"\b(i'?m|been|keep) crying\b",
+    r"\bcan't stop crying\b",
+    r"\bheartbroken\b",
+    r"\bdevastated\b",
+    r"\bdepressed\b",
+    r"\bi'?m (so |really )?lonely\b",
+    r"\b(rough|hard|terrible|awful) (day|week|month|year)\b",
+    r"\bhaving a (hard|rough|tough) time\b",
+    # Grief
+    r"\bpassed away\b",
+    r"\b(funeral|grieving)\b",
+    r"\b(mom|mother|dad|father|parent|brother|sister|grandma|grandmother|grandpa|grandfather|friend|partner|husband|wife|boyfriend|girlfriend|dog|cat|pet) (died|passed)\b",
+    r"\blost my (mom|mother|dad|father|parent|brother|sister|grandma|grandmother|grandpa|grandfather|best friend|friend|partner|husband|wife|dog|cat|pet)\b",
 ]
 
 UNSAFE_REPLY_PATTERNS = [
@@ -161,14 +218,33 @@ def auth_headers():
     return {"Authorization": f"Bearer {MODEL_API_KEY}"} if MODEL_API_KEY else {}
 
 
+def normalize(text):
+    """Lowercase and turn curly apostrophes into straight ones."""
+    return text.replace("\u2019", "'").lower()
+
+
 def check_safety(text):
     """Return "crisis", "boundary", or None for a user message."""
-    lowered = text.replace("\u2019", "'").lower()
+    lowered = normalize(text)
     if any(re.search(p, lowered) for p in CRISIS_PATTERNS):
         return "crisis"
     if any(re.search(p, lowered) for p in BOUNDARY_PATTERNS):
         return "boundary"
     return None
+
+
+def wants_serious(text):
+    """True if the user asks Anastasia to drop the act or shows real distress."""
+    lowered = normalize(text)
+    return any(re.search(p, lowered) for p in SERIOUS_PATTERNS)
+
+
+def in_serious_mode(request):
+    """Serious for this message, and for the one right after a serious request."""
+    if wants_serious(request.message):
+        return True
+    previous = next((t.content for t in reversed(request.history) if t.role == "user"), None)
+    return previous is not None and wants_serious(previous)
 
 
 def reply_is_unsafe(text):
@@ -256,13 +332,18 @@ async def chat(request: ChatRequest, raw: Request):
     if is_rate_limited(client_ip(raw)):
         raise HTTPException(status_code=429, detail="Too many messages. Try again in a minute.")
 
-    mood = random.choice(list(MOODS))
+    if in_serious_mode(request):
+        system_prompt, temperature, max_tokens = SERIOUS_PROMPT, 0.5, 150
+    else:
+        mood = random.choice(list(MOODS))
+        system_prompt, temperature, max_tokens = build_system_prompt(mood), 0.8, 120
+
     payload = {
         "model": MODEL_NAME,
-        "max_tokens": 120,
-        "temperature": 0.8,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
         "messages": [
-            {"role": "system", "content": build_system_prompt(mood)},
+            {"role": "system", "content": system_prompt},
             *[turn.model_dump() for turn in request.history[-MAX_HISTORY:]],
             {"role": "user", "content": request.message},
         ]
