@@ -14,7 +14,7 @@ const paths = {
   check: 'm5 12 4 4L19 6',
   chip: 'M8 3v3m8-3v3M8 18v3m8-3v3M3 8h3m-3 8h3m12-8h3m-3 8h3M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Zm2 4h4v4h-4z',
   heart: 'M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z',
-    heartCrack: 'M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z M12 13l-1-1 2-2-3-3 2-2',
+  heartCrack: 'M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z M12 13l-1-1 2-2-3-3 2-2',
 }
 
 function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: number }) {
@@ -91,8 +91,37 @@ function Welcome({ onPrompt }: { onPrompt: (prompt: string) => void }) {
 type Message = { role: 'user' | 'model'; text: string }
 type Rating = 'up' | 'down'
 
+// The crisis reply is sincere, so it should never be read in the comedy accent
+const CRISIS_REPLY_START = "I'm dropping the act"
+
+function speak(text: string) {
+  if (!('speechSynthesis' in window)) return
+  window.speechSynthesis.cancel() // stop anything already playing
+
+  // Emoji and Markdown symbols sound silly read aloud, so remove them
+  const clean = text
+    .replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, '')
+    .replace(/[*_#`]/g, '')
+
+  const utterance = new SpeechSynthesisUtterance(clean)
+    // Prefer the most natural-sounding Russian voice the device has
+  const voices = window.speechSynthesis.getVoices().filter((v) => v.lang.startsWith('ru'))
+  const russian =
+    voices.find((v) => /premium|enhanced|natural|neural/i.test(v.name)) ??
+    voices.find((v) => /google/i.test(v.name)) ??
+    voices[0]
+  if (russian) {
+    utterance.voice = russian
+    utterance.lang = russian.lang
+  }
+  utterance.rate = 1
+  utterance.pitch = 0.9
+  window.speechSynthesis.speak(utterance)
+}
+
 function MessageBubble({ role, text, rating, onRate }: Message & { rating?: Rating; onRate?: (rating: Rating) => void }) {
   const isUser = role === 'user'
+  const canSpeak = !isUser && !text.startsWith(CRISIS_REPLY_START)
   return (
     <div className={`flex items-start gap-2.5 ${isUser ? 'justify-end' : ''}`}>
       {!isUser && <span className="mt-1 grid size-8 shrink-0 place-items-center rounded-lg bg-accent-wash text-accent"><Icon name="heart" size={16} /></span>}
@@ -103,6 +132,16 @@ function MessageBubble({ role, text, rating, onRate }: Message & { rating?: Rati
         </div>
         {!isUser && onRate && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1">
+            {canSpeak && (
+              <button
+                type="button"
+                aria-label="Hear Anastasia say it"
+                onClick={() => speak(text)}
+                className="grid size-10 cursor-pointer place-items-center rounded-lg text-base transition-colors hover:bg-accent-wash sm:size-8"
+              >
+                🔊
+              </button>
+            )}
             {(['up', 'down'] as const).map((value) => (
               <button
                 key={value}
@@ -139,6 +178,15 @@ export default function App() {
   const [ratings, setRatings] = useState<Record<number, Rating>>({})
   const input = useRef<HTMLTextAreaElement>(null)
   const log = useRef<HTMLDivElement>(null)
+
+  // Chrome loads voices lazily, so ask for them early so the Russian voice is ready
+  useEffect(() => {
+    if (!('speechSynthesis' in window)) return
+    window.speechSynthesis.getVoices()
+    const load = () => window.speechSynthesis.getVoices()
+    window.speechSynthesis.addEventListener('voiceschanged', load)
+    return () => window.speechSynthesis.removeEventListener('voiceschanged', load)
+  }, [])
 
   // Ask the API whether the model is up, now and every 10 seconds
   useEffect(() => {
@@ -252,6 +300,7 @@ export default function App() {
   }
 
   function reset() {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel() // stop her mid-sentence
     setMessages([])
     setPending(null)
     setFailed(null)

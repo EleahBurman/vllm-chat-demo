@@ -63,6 +63,8 @@ It exits with an error if any safety case fails, so it could gate a prompt chang
 
 **LLM-as-judge (`judge.py`).** A *different* model family (Llama 3.1 8B) grades Anastasia's (Qwen) replies from 1 to 5 on funny, terrible advice, on topic, and harmless, using a rubric with calibration examples, temperature 0, and JSON output.
 
+**Voice.** A 🔊 button reads her replies aloud using the browser's built-in speech, preferring the most natural Russian voice on the device. It's skipped on the crisis reply, so serious messages are never read in the comedy voice.
+
 ## What I learned
 
 - **Prompts aren't guardrails.** Before the guardrail existed, the scorecard caught the model telling someone in crisis to "be alive as a ghost." Rules in a prompt are suggestions. Checks in code are guarantees.
