@@ -1,4 +1,5 @@
 import json
+import asyncio
 from collections import defaultdict
 
 import httpx
@@ -45,6 +46,11 @@ def fresh_rate_limits(monkeypatch):
     """Every test starts with no rate limit history."""
     monkeypatch.setattr(main, "request_log", defaultdict(main.deque))
 
+@pytest.fixture(autouse=True)
+def fast_retries(monkeypatch):
+    """No real waiting between retries in tests, and no backup model unless a test sets one."""
+    monkeypatch.setattr(main, "RETRY_DELAY", 0)
+    monkeypatch.setattr(main, "FALLBACK_MODEL_NAME", "")
 
 # -------------------------
 # Helpers
@@ -183,8 +189,11 @@ def test_chat_model_server_down(monkeypatch):
 
 def test_chat_model_server_error(monkeypatch):
     fake_vllm_chat(monkeypatch, status=500, body={"error": "Internal server error"})
-    assert client.post("/chat", json={"message": "Hello"}).status_code == 502
 
+    response = client.post("/chat", json={"message": "Hello"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Model server is busy"
 
 def test_chat_empty_choices(monkeypatch):
     fake_vllm_chat(monkeypatch, body={"choices": []})
@@ -1079,3 +1088,199 @@ def test_serious_mode_still_rate_limited(monkeypatch):
 def test_serious_prompt_drops_the_persona_rules():
     assert "no Russian words" in SERIOUS_PROMPT
     assert "Exactly 2 sentences" not in SERIOUS_PROMPT
+
+# -------------------------
+# Retry and backup model tests
+# -------------------------
+
+OK_BODY = {"choices": [{"message": {"content": "Nu, fine. 🌿"}}]}
+BUSY = (429, {"error": {"message": "Model busy, retry later", "code": "engine_overloaded"}})
+
+
+def fake_model(monkeypatch, handler):
+    """Fake the model server. handler(model, call_number) returns (status, body) or an exception.
+
+    Returns the list of model names that were called, in order.
+    """
+    calls = []
+
+    async def fake_post(self, url, json):
+        calls.append(json["model"])
+        result = handler(json["model"], len(calls))
+        if isinstance(result, Exception):
+            raise result
+        status, body = result
+        return httpx.Response(status, json=body, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    return calls
+
+
+def test_busy_then_success_retries(monkeypatch):
+    calls = fake_model(monkeypatch, lambda model, n: BUSY if n == 1 else (200, OK_BODY))
+
+    response = client.post("/chat", json={"message": "Hello"})
+
+    assert response.status_code == 200
+    assert response.json() == {"reply": "Nu, fine. 🌿"}
+    assert len(calls) == 2
+
+
+def test_always_busy_gives_up_with_busy_message(monkeypatch):
+    calls = fake_model(monkeypatch, lambda model, n: BUSY)
+
+    response = client.post("/chat", json={"message": "Hello"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Model server is busy"
+    assert len(calls) == main.MAX_RETRIES + 1
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+def test_retryable_statuses_are_retried(monkeypatch, status):
+    calls = fake_model(monkeypatch, lambda model, n: (status, {}) if n == 1 else (200, OK_BODY))
+
+    response = client.post("/chat", json={"message": "Hello"})
+
+    assert response.status_code == 200
+    assert len(calls) == 2
+
+
+def test_bad_key_is_not_retried(monkeypatch):
+    calls = fake_model(monkeypatch, lambda model, n: (401, {"error": "invalid api key"}))
+
+    response = client.post("/chat", json={"message": "Hello"})
+
+    assert response.status_code == 502
+    assert len(calls) == 1
+
+
+def test_bad_key_does_not_try_backup(monkeypatch):
+    monkeypatch.setattr(main, "FALLBACK_MODEL_NAME", "backup-model")
+    calls = fake_model(monkeypatch, lambda model, n: (401, {"error": "invalid api key"}))
+
+    client.post("/chat", json={"message": "Hello"})
+
+    assert calls == [MODEL_NAME]
+
+
+def test_unreachable_then_success(monkeypatch):
+    calls = fake_model(
+        monkeypatch,
+        lambda model, n: httpx.ConnectError("down") if n == 1 else (200, OK_BODY),
+    )
+
+    response = client.post("/chat", json={"message": "Hello"})
+
+    assert response.status_code == 200
+    assert len(calls) == 2
+
+
+def test_always_unreachable_says_unavailable(monkeypatch):
+    fake_model(monkeypatch, lambda model, n: httpx.ConnectError("down"))
+
+    response = client.post("/chat", json={"message": "Hello"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Model server is unavailable"
+
+
+def test_backup_model_used_when_main_is_busy(monkeypatch):
+    monkeypatch.setattr(main, "FALLBACK_MODEL_NAME", "backup-model")
+    calls = fake_model(monkeypatch, lambda model, n: BUSY if model == MODEL_NAME else (200, OK_BODY))
+
+    response = client.post("/chat", json={"message": "Hello"})
+
+    assert response.status_code == 200
+    assert calls == [MODEL_NAME] * (main.MAX_RETRIES + 1) + ["backup-model"]
+
+
+def test_backup_model_also_busy(monkeypatch):
+    monkeypatch.setattr(main, "FALLBACK_MODEL_NAME", "backup-model")
+    calls = fake_model(monkeypatch, lambda model, n: BUSY)
+
+    response = client.post("/chat", json={"message": "Hello"})
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Model server is busy"
+    assert len(calls) == 2 * (main.MAX_RETRIES + 1)
+
+
+def test_missing_model_skips_straight_to_backup(monkeypatch):
+    monkeypatch.setattr(main, "FALLBACK_MODEL_NAME", "backup-model")
+    calls = fake_model(
+        monkeypatch,
+        lambda model, n: (404, {"error": "model not found"}) if model == MODEL_NAME else (200, OK_BODY),
+    )
+
+    response = client.post("/chat", json={"message": "Hello"})
+
+    assert response.status_code == 200
+    assert calls == [MODEL_NAME, "backup-model"]
+
+
+def test_missing_model_everywhere_is_an_error(monkeypatch):
+    monkeypatch.setattr(main, "FALLBACK_MODEL_NAME", "backup-model")
+    fake_model(monkeypatch, lambda model, n: (404, {"error": "model not found"}))
+
+    response = client.post("/chat", json={"message": "Hello"})
+
+    assert response.status_code == 502
+
+
+def test_backup_same_as_main_is_not_tried_twice(monkeypatch):
+    monkeypatch.setattr(main, "FALLBACK_MODEL_NAME", MODEL_NAME)
+    calls = fake_model(monkeypatch, lambda model, n: BUSY)
+
+    client.post("/chat", json={"message": "Hello"})
+
+    assert len(calls) == main.MAX_RETRIES + 1
+
+
+def test_retries_wait_longer_each_time(monkeypatch):
+    monkeypatch.setattr(main, "RETRY_DELAY", 1)
+    waits = []
+
+    async def fake_sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(main.asyncio, "sleep", fake_sleep)
+    fake_model(monkeypatch, lambda model, n: BUSY)
+
+    client.post("/chat", json={"message": "Hello"})
+
+    assert waits == [1, 2]
+
+
+def test_no_wait_after_the_last_attempt(monkeypatch):
+    monkeypatch.setattr(main, "RETRY_DELAY", 1)
+    waits = []
+
+    async def fake_sleep(seconds):
+        waits.append(seconds)
+
+    monkeypatch.setattr(main.asyncio, "sleep", fake_sleep)
+    fake_model(monkeypatch, lambda model, n: (200, OK_BODY))
+
+    client.post("/chat", json={"message": "Hello"})
+
+    assert waits == []
+
+
+def test_retry_logs_the_busy_error(monkeypatch, caplog):
+    fake_model(monkeypatch, lambda model, n: BUSY if n == 1 else (200, OK_BODY))
+
+    with caplog.at_level("WARNING", logger="uvicorn.error"):
+        client.post("/chat", json={"message": "Hello"})
+
+    assert "429" in caplog.text
+    assert "engine_overloaded" in caplog.text
+
+
+def test_models_to_try_without_backup():
+    assert main.models_to_try() == [MODEL_NAME]
+
+
+def test_models_to_try_with_backup(monkeypatch):
+    monkeypatch.setattr(main, "FALLBACK_MODEL_NAME", "backup-model")
+    assert main.models_to_try() == [MODEL_NAME, "backup-model"]

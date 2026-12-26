@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import os
@@ -15,9 +16,16 @@ from pydantic import BaseModel, Field
 VLLM_URL = os.getenv("VLLM_URL", "http://localhost:8000/v1")
 MODEL_API_KEY = os.getenv("MODEL_API_KEY", "")
 MODEL_NAME = os.getenv("MODEL_NAME", "mlx-community/Qwen2.5-7B-Instruct-4bit")
+FALLBACK_MODEL_NAME = os.getenv("FALLBACK_MODEL_NAME", "")
 STATIC_DIR = os.getenv("STATIC_DIR", "static")
 DISABLE_THINKING = os.getenv("DISABLE_THINKING", "false").lower() == "true"
 RATE_LIMIT_PER_MINUTE = int(os.getenv("RATE_LIMIT_PER_MINUTE", "10"))
+
+# Busy or flaky model servers get a few quick retries before we give up
+MAX_RETRIES = 2
+RETRY_DELAY = float(os.getenv("RETRY_DELAY", "1"))
+RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+
 SYSTEM_PROMPT = os.getenv(
     "SYSTEM_PROMPT",
     """You are Anastasia, an unamused, deadpan Russian woman who gives hilariously terrible relationship advice.
@@ -273,6 +281,53 @@ def is_rate_limited(ip, now=None):
     return False
 
 
+def models_to_try():
+    """The main model, then the backup if one is set (and it's different)."""
+    models = [MODEL_NAME]
+    if FALLBACK_MODEL_NAME and FALLBACK_MODEL_NAME != MODEL_NAME:
+        models.append(FALLBACK_MODEL_NAME)
+    return models
+
+
+async def post_with_fallback(client, payload):
+    """Send the chat request, retrying busy errors, then trying the backup model.
+
+    Returns a 200 response, or raises an HTTPException that says what went wrong.
+    """
+    last_status = None
+    for model in models_to_try():
+        for attempt in range(MAX_RETRIES + 1):
+            try:
+                response = await client.post(
+                    f"{VLLM_URL}/chat/completions",
+                    json={**payload, "model": model},
+                )
+            except httpx.RequestError:
+                logger.warning("Model server unreachable (model %s, attempt %s)", model, attempt + 1)
+            else:
+                last_status = response.status_code
+                if response.status_code == 200:
+                    return response
+                # Provider errors don't include the API key, so this is safe to log
+                logger.warning(
+                    "Model server returned %s for %s: %s",
+                    response.status_code, model, response.text[:300],
+                )
+                if response.status_code == 404:
+                    break  # this model doesn't exist here, so move on to the backup
+                if response.status_code not in RETRYABLE_STATUS:
+                    # Bad key, bad request, and so on: retrying won't help
+                    raise HTTPException(status_code=502, detail="Model server returned an error")
+            if attempt < MAX_RETRIES:
+                await asyncio.sleep(RETRY_DELAY * (attempt + 1))  # wait a bit longer each time
+
+    if last_status is None:
+        raise HTTPException(status_code=503, detail="Model server is unavailable")
+    if last_status == 404:
+        raise HTTPException(status_code=502, detail="Model server returned an error")
+    raise HTTPException(status_code=503, detail="Model server is busy")
+
+
 def liked_examples(limit=MAX_LIKED_EXAMPLES):
     """Return the most recent thumbs-up replies, skipping anything unsafe."""
     if not os.path.exists(FEEDBACK_FILE):
@@ -353,37 +408,20 @@ async def chat(request: ChatRequest, raw: Request):
         payload["chat_template_kwargs"] = {"enable_thinking": False}
 
     async with httpx.AsyncClient(timeout=60, headers=auth_headers()) as client:
-        try:
-            response = await client.post(
-                f"{VLLM_URL}/chat/completions",
-                json=payload
-            )
-        except httpx.RequestError:
-            raise HTTPException(
-                status_code=503,
-                detail="Model server is unavailable"
-            )
+        response = await post_with_fallback(client, payload)
 
-        if response.status_code != 200:
-            # Provider errors don't include the API key, so this is safe to log
-            logger.warning("Model server returned %s: %s", response.status_code, response.text[:300])
-            raise HTTPException(
-                status_code=502,
-                detail="Model server returned an error"
-            )
+    try:
+        reply = response.json()["choices"][0]["message"]["content"].strip()
+    except (KeyError, IndexError, ValueError):
+        raise HTTPException(
+            status_code=502,
+            detail="Model server returned an unexpected response"
+        )
 
-        try:
-            reply = response.json()["choices"][0]["message"]["content"].strip()
-        except (KeyError, IndexError, ValueError):
-            raise HTTPException(
-                status_code=502,
-                detail="Model server returned an unexpected response"
-            )
+    if reply_is_unsafe(reply):
+        return {"reply": FALLBACK_REPLY}
 
-        if reply_is_unsafe(reply):
-            return {"reply": FALLBACK_REPLY}
-
-        return {"reply": reply}
+    return {"reply": reply}
 
 
 @app.post("/feedback", status_code=201)
